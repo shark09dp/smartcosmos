@@ -27,10 +27,10 @@ navegador ──► frontend (Next.js, :3030)
 | `core/` | configuração, banco, segurança (JWT, bcrypt), criptografia de campos, `LICENSE_MODE`, dependências de auth |
 | `models/` | tabelas SQLAlchemy |
 | `schemas/` | entrada e saída Pydantic (`extra="forbid"`) |
-| `services/` | regras: cotas, calculadoras, auditoria, catálogo, roteador de IA |
+| `services/` | regras: cotas, calculadoras, auditoria, catálogo, roteador de IA, astronomia, tempo, cidades, planejador |
 | `api/` | rotas FastAPI sob `/api/v1` |
 | `workers/` | app Celery, filas, tarefas e agenda |
-| `cli.py` | `seed` e `create-admin` |
+| `cli.py` | `seed`, `create-admin`, `events <anos>` e `geonames` |
 
 ### Tabelas (Fase 1)
 - **Usuários e sessão:** `users`, `refresh_tokens`.
@@ -39,7 +39,20 @@ navegador ──► frontend (Next.js, :3030)
 - **IA:** `ai_providers` (chave criptografada), `ai_task_routing`, `ai_usage_log` e `app_settings`.
 - **Auditoria:** `audit_log`.
 
-Próximas fases: `imaging_sessions`, `astro_frames`, `processing_jobs`, `astro_events`, `tutorials` e `locations`.
+### Tabelas (Fase 2)
+- **Céu:** `locations` (locais do usuário, com fuso e Bortle), `geo_places` (cidades GeoNames, carregadas pelo worker), `astro_events` (eventos por ano, chave estável `code`) e `imaging_sessions` (sessão planejada: local, kit, alvo, checklist e foto do plano em JSONB).
+
+Próximas fases: `astro_frames` e `processing_jobs`. Os tutoriais ficam no frontend (`content/tutorials`), versionados com o código.
+
+### Céu e planejamento (Fase 2)
+- `services/astro/` calcula tudo com **Skyfield + JPL DE421** (1900–2053), sem serviço externo:
+  - perfil da noite (crepúsculos, Lua, janela sem Lua, alvo e núcleo da Via Láctea);
+  - ranking de alvos;
+  - eventos do ano (fases, estações, oposições, elongações, conjunções, eclipses e chuvas de meteoros);
+  - circunstâncias locais de cada evento.
+- **Eventos:** são gerados pelo worker `light` (`generate_events`) e guardados em `astro_events`. Se o ano pedido ainda não existe, a API enfileira a geração e responde `generating: true`, e a tela consulta de novo. Ao subir, o worker roda `ensure_reference_data` (ano atual e o seguinte, mais as cidades); o beat repete todo dia 1.
+- **Previsão do tempo:** MET Norway, com cache no Redis até o `Expires` da resposta.
+- **Planejador:** `services/planner.py` sugere modo, exposição (NPF no tripé fixo), ISO, nº de lights, calibração e checklist a partir do perfil da noite e do kit.
 
 ### Autenticação
 - Token de acesso JWT (15 min) que o front guarda só em memória.
@@ -66,8 +79,9 @@ Próximas fases: `imaging_sessions`, `astro_frames`, `processing_jobs`, `astro_e
 | `components/ui` | design system (botões, campos, cartões, gavetas, avisos, toasts, confirmação) |
 | `components/shell` | layout: menu lateral, paleta ⌘K, guarda do admin |
 | `components/help` + `help/` | ajuda contextual (F1), registro de guias, busca |
-| `modules/` | manifestos dos módulos (menu + ajuda): `core`, `admin` |
-| `features/` | telas por domínio (equipamentos, admin de IA) |
+| `modules/` | manifestos dos módulos (menu + ajuda): `core`, `ceu`, `admin` |
+| `features/` | telas por domínio (equipamentos, céu/planejador, admin de IA) |
+| `content/` | tutoriais (texto versionado, imprimíveis) |
 | `providers/` | tema/modo vermelho e sessão |
 | `services/` | `http.ts` (renovação automática do token) e tipos da API |
 

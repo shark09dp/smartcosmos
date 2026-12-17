@@ -71,7 +71,7 @@ Ponto de partida: [ARCHITECTURE.md](ARCHITECTURE.md); detalhes no README de cada
 
 ### Licenças
 9. `LICENSE_MODE=personal|commercial`. Componente de uso não comercial (modelos GraXpert, `bm3d`) só entra atrás de `require_noncommercial(...)` (`core/license_mode.py`) e listado em `NONCOMMERCIAL_COMPONENTS`.
-10. Créditos obrigatórios na página `/creditos`: IMO ("Source: International Meteor Organization (IMO) – www.imo.net"), NASA/Espenak ("Eclipse Predictions by Fred Espenak, NASA/GSFC"), MET Norway e GeoNames quando entrarem. Sem logos, sem sugerir endosso, nunca atribuir texto da IA a essas fontes.
+10. Créditos obrigatórios na página `/creditos`: IMO ("Source: International Meteor Organization (IMO) – www.imo.net"), JPL DE421 via Skyfield (efemérides), MET Norway (CC BY 4.0) e GeoNames (CC BY 4.0). Eclipses são calculados por nós (D-007): não exibir dados da NASA sem atualizar os créditos. Sem logos, sem sugerir endosso, nunca atribuir texto da IA a essas fontes.
 
 ### IA
 11. Uma chave **do sistema** por provedor (Gemini, Claude), cadastrada pelo admin. Toda chamada passa por `services/ai/router.generate_for_task` (roteamento por tarefa, fallback, teto mensal, chave geral de desligar, registro de uso).
@@ -130,7 +130,7 @@ Decisões de produto ou jurídicas vão em `docs/DECISOES.md`; pendências em `d
 
 ## 7. Status e roadmap
 - **Fase 1 (concluída):** Docker, auth, cotas, equipamentos e calculadoras, admin de IA, shell com modo vermelho e ajuda.
-- **Fase 2:** calendário astronômico (IMO, NASA/Espenak, efemérides com `astropy`/`skyfield`), planejador de sessão e fichas de campo imprimíveis.
+- **Fase 2 (concluída):** calendário astronômico (efemérides com `skyfield` + JPL DE421, chuvas da IMO, eclipses calculados), locais (GeoNames), previsão do tempo (MET Norway), planejador de noite e sessões, fichas de campo e tutoriais imprimíveis.
 - **Fase 3:** upload assíncrono, leitura de RAW/FITS, diagnóstico de frames e previews.
 - **Fase 4:** empilhamento, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA.
 

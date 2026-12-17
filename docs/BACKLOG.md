@@ -57,6 +57,16 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 - [x] Push direto e force-push bloqueados, inclusive para o admin.
 - Sem exigência de aprovação, porque o projeto tem uma pessoa só.
 
+### BL-010 — Ficha de campo em PDF pelo servidor
+Hoje a ficha e os tutoriais saem pelo "Imprimir / Salvar como PDF" do navegador, com layout A4 no `@media print`.
+- [ ] Gerar o PDF no backend (ReportLab), para enviar por e-mail ou baixar no celular sem a janela de impressão.
+
+### BL-011 — Melhorias do calendário e do planejador
+- [ ] Alertas de evento (e-mail ou notificação) para eventos marcados.
+- [ ] Mapa da faixa de totalidade dos eclipses solares (hoje mostramos o ponto de máximo e as circunstâncias locais).
+- [ ] Mais alvos no catálogo e alvo personalizado (RA/Dec digitados).
+- [ ] "Copiloto da noite": a IA reescreve o resumo da noite em linguagem mais conversada, só com os fatos calculados.
+
 ## Ideias pós-MVP
 - Plate solving e PCC (calibração de cor fotométrica).
 - Migração de armazenamento para S3/R2.

@@ -29,3 +29,9 @@ redis==8.2.1
 httpx==0.29.0
 google-genai==3.11.1
 anthropic==2.22.0
+skyfield==1.55
+tzdata==2026.6
+# dependências do skyfield, fixadas para builds reproduzíveis
+jplephem==2.24
+sgp4==2.27
+numpy==2.5.5

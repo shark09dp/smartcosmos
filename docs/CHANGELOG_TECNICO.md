@@ -1,5 +1,52 @@
 # Changelog técnico
 
+## [2026-12-17] Fase 2: calendário astronômico, planejador, locais, fichas de campo e tutoriais
+
+**Objetivo:** planejar a noite de foto de ponta a ponta:
+- calendário com os eventos do ano;
+- locais de observação;
+- perfil da noite com Lua, crepúsculos e alvo;
+- previsão do tempo;
+- recomendação de exposição pelo kit;
+- sessão salva com checklist;
+- ficha de campo A4 e tutoriais imprimíveis.
+
+**Arquivos:**
+- Backend:
+  - `models/sky.py` e migration `0002_fase2`: `locations`, `geo_places`, `astro_events`, `imaging_sessions`.
+  - `services/astro/`: efemérides, catálogo, noite, eventos, circunstâncias locais, gravação.
+  - `services/planner.py`, `services/weather.py`, `services/geonames.py`.
+  - `schemas/sky.py`, `api/sky_routes.py`; `api/system_routes.py` ganhou "dados de referência".
+  - `workers/`: `generate_events`, `load_geonames`, `ensure_reference_data` (ao subir o worker leve e todo dia 1).
+  - `cli.py`: comandos `events` e `geonames`.
+  - Dependências: `skyfield`, `jplephem`, `sgp4`, `numpy`, `tzdata` (todas MIT/BSD/Apache).
+  - `Dockerfile` baixa a DE421 na imagem.
+  - Testes `test_astro.py` e `test_sky.py`.
+- Frontend:
+  - Telas `/calendario`, `/planejador` (noite e sessões), `/planejador/[id]`, `/planejador/[id]/ficha`, `/locais`, `/tutoriais`, `/tutoriais/[slug]`.
+  - `features/sky/`: gráfico da noite, visão geral, recomendação, tempo, formulários, gaveta do evento.
+  - `content/tutorials/`: 6 tutoriais.
+  - Módulo `ceu` com 5 guias de ajuda; blocos de ajuda `table` e `checklist`.
+  - Paleta de gráfico `--viz-*` (validada para daltonismo, com variante do modo vermelho) e estilos de impressão A4.
+  - Início com próximos eventos e "esta noite"; `/creditos` atualizado; card "Dados de referência" no Admin › Sistema.
+- CI: cache da DE421 e geração de um ano duas vezes (idempotência).
+
+**Regras:**
+- Eclipses solares são calculados por nós e conferidos com NASA/Espenak em teste; não usamos dados da NASA (D-007).
+- Créditos: IMO, JPL/Skyfield, MET Norway e GeoNames em `/creditos`.
+- MET Norway: coordenadas com 2 casas, cache pelo `Expires`, `MET_USER_AGENT` com contato do dono (D-008).
+- Busca de cidades é local: o texto digitado não sai do servidor.
+- Locais e sessões seguem o isolamento por `user_id` (de outra pessoa = 404), com teste.
+- Eventos têm `code` estável: recalcular o ano não quebra sessões ligadas.
+
+**Como validar:**
+1. `docker compose up -d --build` e esperar o worker leve gerar os eventos e carregar as cidades (Admin › Sistema › Dados de referência).
+2. Locais: cadastrar uma cidade pela busca.
+3. Planejador: escolher data, local e kit, conferir o gráfico, a recomendação e o tempo; salvar a sessão e abrir a ficha de campo (Imprimir → A4).
+4. Calendário: abrir um eclipse e ver as circunstâncias locais; "Planejar sessão para este evento".
+5. Tutoriais: abrir um e imprimir.
+6. Backend: `pytest`, `alembic check`, `python -m src.cli events 2027` duas vezes.
+
 ## [2026-12-16] Fase 1: base, autenticação, cotas, equipamentos e admin de IA
 
 **Objetivo:** deixar a fundação pronta para as fases de calendário, planejador e processamento de imagens:

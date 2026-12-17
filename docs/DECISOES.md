@@ -46,3 +46,21 @@ Decisões de arquitetura e de licenciamento já tomadas. Cada entrada diz o que 
 - A imagem só é enviada no recurso visual opcional, com consentimento.
 - Agora o Gemini gratuito é aceitável, porque os dados enviados são só os do próprio dono. No plano gratuito, o Google pode usar os dados para treinamento e revisão humana.
 - Para outros usuários, é obrigatório usar plano pago (ver **BL-002**).
+
+## D-007 — Eclipses solares calculados por nós, não copiados da NASA (2026-12-17)
+- Muda a D-004: os eclipses solares também são **calculados pelo SmartCosmos** a partir das efemérides JPL DE421, pelo eixo da sombra da Lua (gama e cone da umbra).
+- O cálculo foi conferido com o catálogo NASA/Espenak para 2026–2030: mesmas datas e tipos, horário a menos de 1 minuto e gama igual até a terceira casa. Está coberto por teste automático.
+- Com isso, nenhum dado da NASA é exibido, e o crédito "Eclipse Predictions by Fred Espenak" deixa de ser necessário. A página `/creditos` lista o JPL (DE421) e o Skyfield.
+- Ganho para o usuário: as **circunstâncias locais** (visível ou não, horários, % do Sol coberto) são calculadas para o local dele.
+
+## D-008 — Previsão do tempo e cidades: detalhes de uso (2026-12-17)
+- **MET Norway:**
+  - endpoint Locationforecast 2.0 "complete";
+  - coordenadas arredondadas a 2 casas (~1 km), o que também protege o ponto exato;
+  - cache no Redis até o `Expires` da resposta (mínimo 10 min, máximo 2 h);
+  - User-Agent configurável em `MET_USER_AGENT`. Os termos pedem um contato; o padrão não tem contato e você deve preencher o seu no `.env`.
+- **GeoNames:**
+  - arquivo `cities1000` (cidades com 1.000 habitantes ou mais, ~170 mil), carregado uma vez pelo worker;
+  - a busca é feita no nosso banco: o texto digitado nunca sai do servidor;
+  - o fuso de coordenadas soltas (GPS) vem da cidade mais próxima.
+- **IMO:** usamos só os parâmetros das 14 chuvas anuais (radiante, ZHR, longitude solar do pico, velocidade), com crédito em cada evento e em `/creditos`. A data do pico é calculada por nós a cada ano pela longitude solar. Não há exportação em massa.

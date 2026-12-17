@@ -103,6 +103,54 @@ export function HelpBlocks({ blocks, onNavigate }: { blocks: HelpBlock[]; onNavi
                 ))}
               </div>
             );
+          case "table":
+            return (
+              <div key={i} className="overflow-x-auto rounded-lg border border-line">
+                <table className="w-full text-left text-sm">
+                  {b.caption && <caption className="px-3 pt-2 text-left text-xs text-ink-faint">{b.caption}</caption>}
+                  <thead>
+                    <tr className="border-b border-line text-ink">
+                      {b.headers.map((h, j) => (
+                        <th key={j} scope="col" className="px-3 py-2 font-semibold">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {b.rows.map((r, j) => (
+                      <tr key={j}>
+                        {r.map((c, k) =>
+                          k === 0 ? (
+                            <th key={k} scope="row" className="px-3 py-2 font-medium text-ink">
+                              {c}
+                            </th>
+                          ) : (
+                            <td key={k} className="px-3 py-2">
+                              <RichText text={c} />
+                            </td>
+                          ),
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case "checklist":
+            return (
+              <div key={i} className="rounded-lg border border-line p-3">
+                {b.title && <p className="mb-2 font-semibold text-ink">{b.title}</p>}
+                <ul className="grid gap-1.5 sm:grid-cols-2 print:grid-cols-2">
+                  {b.items.map((it, j) => (
+                    <li key={j} className="flex items-start gap-2">
+                      <span aria-hidden className="mt-0.5 inline-block h-3.5 w-3.5 shrink-0 rounded-sm border border-ink-faint" />
+                      <RichText text={it} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
           case "faq":
             return (
               <div key={i} className="divide-y divide-line rounded-lg border border-line">

@@ -36,3 +36,7 @@ Thumbs.db
 .idea/
 .vscode/
 .claude/settings.local.json
+
+# Efemérides do JPL (baixadas no build/1º uso; ~17 MB) e cargas de referência
+*.bsp
+backend/data/

@@ -11,3 +11,7 @@ Regras de negócio usadas pelas rotas e pelos workers.
 | `camera_catalog_seed.py` | 40 câmeras (sensor, pixel), carga idempotente por modelo |
 | `audit.py` | `record(db, actor, action, target, details)`: chamar antes do commit; nunca passar segredo |
 | `ai/` | IA (ver README da pasta) |
+| `astro/` | efemérides, catálogo de alvos e chuvas, perfil da noite, eventos do ano e circunstâncias locais (ver README da pasta) |
+| `planner.py` | recomendação da noite (modo, exposição, ISO, lights, calibração, enquadramento) e checklist |
+| `weather.py` | previsão MET Norway (cache no Redis pelo `Expires`), horas da noite e veredito (limpo/parcial/encoberto, orvalho, vento) |
+| `geonames.py` | download e carga do `cities1000`, busca por prefixo e cidade mais próxima (fuso de coordenadas soltas) |

@@ -103,3 +103,48 @@ async def task_status(task_id: str, admin: SuperAdmin):
         return {"id": task_id, "state": res.state, "result": res.result if res.successful() else None}
 
     return await asyncio.to_thread(read)
+
+
+@router.get("/admin/system/reference")
+async def reference_status(admin: SuperAdmin, db: DB):
+    """Dados de referência: cidades do GeoNames carregadas e anos do calendário já calculados."""
+    from ..services import geonames
+    from ..services.astro import events as gen
+    from ..services.astro import store
+
+    return {"geonames_places": await geonames.count(db), "event_years": await store.generated_years(db),
+            "events_version": gen.VERSION, "wanted_years": store.wanted_years()}
+
+
+@router.post("/admin/system/reference/geonames")
+async def reference_load_geonames(admin: SuperAdmin, db: DB):
+    """Baixa (de novo) as cidades do GeoNames, no worker. Leva 1 a 3 minutos."""
+    from ..services import audit
+    from ..workers.tasks import load_geonames
+
+    try:
+        task = await asyncio.to_thread(load_geonames.delay)
+    except Exception:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Fila indisponível: o Redis está no ar?")
+    await audit.record(db, "reference.geonames_load", actor_id=admin.id)
+    await db.commit()
+    return {"task_id": task.id}
+
+
+@router.post("/admin/system/reference/events/{year}")
+async def reference_generate_events(year: int, admin: SuperAdmin, db: DB):
+    from ..services import audit
+    from ..services.astro import ephemeris
+    from ..workers.tasks import generate_events
+
+    try:
+        ephemeris.check_year(year)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+    try:
+        task = await asyncio.to_thread(generate_events.delay, year)
+    except Exception:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Fila indisponível: o Redis está no ar?")
+    await audit.record(db, "reference.events_generate", actor_id=admin.id, target=str(year))
+    await db.commit()
+    return {"task_id": task.id}
