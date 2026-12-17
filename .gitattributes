@@ -1,0 +1,13 @@
+* text=auto
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary
+
+# Arquivos que rodam no Linux (servidor/containers) precisam de final de linha LF, mesmo com autocrlf no Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf
+Caddyfile text eol=lf
+deploy/** text eol=lf
+*.dockerignore text eol=lf

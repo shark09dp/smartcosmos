@@ -1,0 +1,38 @@
+# Segredos (nunca versionar; os modelos ficam em .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+venv/
+.venv/
+
+# Node / Next
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Dados locais: fotos dos usuários e arquivos de processamento (LGPD e tamanho)
+storage/
+backend/storage/
+
+# Modelos de IA de terceiros (ex.: GraXpert, CC BY-NC-SA): nunca no repositório público (docs/DECISOES.md D-001)
+models/
+*.onnx
+
+# Backups do banco: têm dados pessoais
+backups/
+*.dump
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.claude/settings.local.json
