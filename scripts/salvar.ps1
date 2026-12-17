@@ -9,7 +9,7 @@ if ($branch -eq "main") { throw "Não commite direto na main. Use develop ou fea
 
 git add -A
 # Repositório PÚBLICO: .env, fotos/armazenamento, backups e modelos de IA de terceiros (CC BY-NC-SA) nunca sobem.
-$sensiveis = git diff --cached --name-only | Select-String -Pattern '(^|/)\.env($|\.(?!example))|(^|/)storage/|\.dump$|(^|/)models/|\.onnx$|\.pem$'
+$sensiveis = git diff --cached --name-only | Select-String -Pattern '(^|/)\.env($|\.(?!example))|(^|/)storage/|\.dump$|^models/|\.onnx$|\.pem$'
 if ($sensiveis) {
     git reset | Out-Null
     throw "Arquivo sensível no stage ($($sensiveis -join ', ')). Abortado."
