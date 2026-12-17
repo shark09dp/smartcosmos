@@ -52,8 +52,10 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 - [ ] Rodar `pg_dump` diário do `cosmos_db` para uma pasta fora do repositório, com retenção de 7 dias.
 - [ ] Copiar os originais do volume `cosmos_storage` (fotos), que só passa a existir na Fase 3.
 
-### BL-009 — Proteger a `main` no GitHub
-- [ ] Na `main`, exigir PR com CI verde e bloquear o push direto (Settings › Branches). O repositório é público.
+### BL-009 — Proteger a `main` no GitHub ✅ (2026-12-17)
+- [x] `main` exige PR com os checks `backend`, `frontend` e `docker` verdes e a branch atualizada.
+- [x] Push direto e force-push bloqueados, inclusive para o admin.
+- Sem exigência de aprovação, porque o projeto tem uma pessoa só.
 
 ## Ideias pós-MVP
 - Plate solving e PCC (calibração de cor fotométrica).
