@@ -1,0 +1,31 @@
+# Dependências diretas usadas por src/ e migrations/ (versões conferidas com `pip freeze` em 2026-12-16).
+# Dependência nova só com aprovação e licença conferida (scripts/license_gate.py roda no CI).
+
+# Web & API
+fastapi==0.168.1
+uvicorn[standard]==0.58.0
+
+# Banco & migrations
+SQLAlchemy==2.1.10
+asyncpg==0.32.0
+alembic==1.20.1
+greenlet==3.5.6
+
+# Validação & configuração
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+
+# Segurança: hash de senha, JWT, criptografia das chaves de API (Fernet)
+bcrypt==5.1.0
+PyJWT==2.15.1
+cryptography==51.0.1
+
+# Filas (Celery + Redis)
+celery[redis]==5.7.0
+redis==8.2.1
+
+# HTTP e provedores de IA (configurados pelo admin em /admin/ia; docs/DECISOES.md D-002)
+httpx==0.29.0
+google-genai==3.11.1
+anthropic==2.22.0

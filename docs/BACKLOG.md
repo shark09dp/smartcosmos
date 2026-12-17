@@ -1,0 +1,63 @@
+# SmartCosmos — Backlog
+
+## 🔒 Obrigatório antes de liberar o software para outros usuários
+
+### BL-001 — Desativar componentes de uso não comercial
+Origem: [D-001](DECISOES.md). Os itens abaixo são permitidos hoje só porque o uso é pessoal.
+
+| Componente | Licença | Onde é usado | Substituto em modo `commercial` |
+|---|---|---|---|
+| Modelos de IA do GraXpert (background, denoise, deconvolução: ONNX) | CC BY-NC-SA 4.0 | Worker: extração de gradiente e denoise por IA | Extração de fundo estatística (Background2D + RBF) e modelos próprios, se houver |
+| `bm3d` (Tampere University) | Uso não comercial | Worker: denoise | Wavelet (`scikit-image`) e NLM (`OpenCV`) |
+
+Checklist:
+- [ ] Mudar `LICENSE_MODE=commercial` em produção.
+- [ ] Confirmar que os presets "Auto-Cosmos" usam só métodos permitidos e que a qualidade continua aceitável.
+- [ ] Remover os arquivos `.onnx` do GraXpert do volume de modelos e o `bm3d` da imagem do worker.
+- [ ] Confirmar que o CI (`license-gate`) passa em modo `commercial`.
+- [ ] Rever a página `/creditos`.
+
+### BL-002 — IA com plano pago
+Origem: [D-002](DECISOES.md) e [D-006](DECISOES.md).
+- [ ] Cadastrar a chave profissional do Claude e torná-la o provedor padrão.
+- [ ] Se o Gemini continuar ativo, só com faturamento habilitado (`paid_tier_confirmed=true`). Em modo `commercial`, o sistema exige isso.
+- [ ] Revisar o teto de gasto mensal por provedor e o roteamento por plano.
+
+### BL-003 — Jurídico
+- [ ] Revisão por advogado dos termos de uso (18+, aviso de IA) e da política de privacidade (LGPD).
+- [ ] Reler os termos atuais da Anthropic, do Gemini, da IMO, da NASA, da MET Norway e do GeoNames.
+
+## Sugestões técnicas (da Fase 1)
+
+### BL-004 — Isolamento também no banco (Postgres RLS)
+Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir para outras pessoas, a sugestão é:
+- [ ] Ativar Row Level Security nas tabelas do usuário, com `SET LOCAL app.user_id` por requisição.
+- [ ] Criar um papel de banco sem `BYPASSRLS` para a API.
+
+### BL-005 — Limite de tentativas de login
+- [ ] Bloquear por e-mail e IP no Redis (por exemplo, 5 erros em 15 min), com aviso claro na tela.
+- [ ] Obrigatório antes de expor o app fora de `localhost`.
+
+### BL-006 — Imagem científica do worker (Fase 3)
+- [ ] Criar uma imagem separada para `worker-light` e `worker-heavy` com astropy, astroalign, sep, photutils, rawpy, scikit-image, opencv-python-headless e ccdproc.
+- [ ] Manter a API leve, sem essas dependências.
+- [ ] Rodar o `license-gate` também na imagem do worker.
+
+### BL-007 — Ajuda: tours e "pergunte ao manual"
+- [ ] Tour guiado de primeiro uso (como no mestre_erp).
+- [ ] Perguntas em linguagem natural sobre os guias, respondidas pela IA só com o texto dos guias.
+- [ ] Medir quais guias são abertos, para melhorar os que ninguém acha.
+
+### BL-008 — Backup local
+- [ ] Rodar `pg_dump` diário do `cosmos_db` para uma pasta fora do repositório, com retenção de 7 dias.
+- [ ] Copiar os originais do volume `cosmos_storage` (fotos), que só passa a existir na Fase 3.
+
+### BL-009 — Proteger a `main` no GitHub
+- [ ] Na `main`, exigir PR com CI verde e bloquear o push direto (Settings › Branches). O repositório é público.
+
+## Ideias pós-MVP
+- Plate solving e PCC (calibração de cor fotométrica).
+- Migração de armazenamento para S3/R2.
+- Cobrança (Stripe).
+- Clubes/organizações com chave de IA própria.
+- Tiles deep-zoom.

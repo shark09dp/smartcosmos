@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+/*
+ * Tokens de design. Telas usam SÓ nomes semânticos (bg-surface, text-ink, border-line, bg-accent, text-success...),
+ * nunca cores soltas: assim o MODO VERMELHO (visão noturna em campo) cobre 100% da interface trocando só estes valores.
+ * Temas (data-theme no <html>, AppearanceProvider): "dark" (padrão, noturno) e "red" (só vermelho sobre preto).
+ */
+:root,
+:root[data-theme="dark"] {
+  --background: #0b0e14;
+  --surface: #121722;
+  --surface-muted: #1a2030;
+  --line: #262e40;
+  --ink: #e6e9f0;
+  --ink-muted: #a3acbf;
+  --ink-faint: #6b7489;
+
+  --accent: #8b7cf6;
+  --accent-strong: #a597ff;
+  --accent-soft: #221d3d;
+  --accent-ink: #d6d0ff;
+  --on-accent: #0b0e14;
+
+  --success: #34d399;
+  --success-soft: #0b3328;
+  --success-ink: #a7f3d0;
+  --warning: #fbbf24;
+  --warning-soft: #3a2a06;
+  --warning-ink: #fde68a;
+  --danger: #f87171;
+  --danger-soft: #3d1212;
+  --danger-ink: #fecaca;
+  --info: #38bdf8;
+  --info-soft: #0b2b3d;
+  --info-ink: #bae6fd;
+  --neutral-soft: #1e2534;
+  --neutral-ink: #c7cedb;
+  --overlay: rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+/* Modo vermelho: preserva a adaptação do olho ao escuro. Só tons de vermelho, brilho baixo, sem branco. */
+:root[data-theme="red"] {
+  --background: #000000;
+  --surface: #0d0000;
+  --surface-muted: #160000;
+  --line: #3a0000;
+  --ink: #ff4d4d;
+  --ink-muted: #cc2b2b;
+  --ink-faint: #8a1a1a;
+
+  --accent: #e01b1b;
+  --accent-strong: #ff3030;
+  --accent-soft: #2a0000;
+  --accent-ink: #ff6b6b;
+  --on-accent: #000000;
+
+  --success: #ff5c5c;
+  --success-soft: #200000;
+  --success-ink: #ff7a7a;
+  --warning: #e63b3b;
+  --warning-soft: #260000;
+  --warning-ink: #ff6060;
+  --danger: #ff2020;
+  --danger-soft: #330000;
+  --danger-ink: #ff8080;
+  --info: #d43535;
+  --info-soft: #1c0000;
+  --info-ink: #ff6a6a;
+  --neutral-soft: #140000;
+  --neutral-ink: #d94040;
+  --overlay: rgb(0 0 0 / 0.75);
+  color-scheme: dark;
+}
+
+/* Brilho extra reduzido no modo vermelho (imagens, ícones coloridos). */
+:root[data-theme="red"] img,
+:root[data-theme="red"] svg {
+  filter: grayscale(1) sepia(1) saturate(6) hue-rotate(-50deg) brightness(0.7);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+  --color-on-accent: var(--on-accent);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-ink: var(--warning-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-ink: var(--danger-ink);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-ink: var(--info-ink);
+  --color-neutral-soft: var(--neutral-soft);
+  --color-neutral-ink: var(--neutral-ink);
+}
+
+body {
+  background: var(--background);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Overlays dos componentes ui/Modal e ui/SlideOverDrawer (<dialog> nativo). */
+dialog.ui-dialog::backdrop {
+  background: var(--overlay);
+}
+dialog.ui-drawer[open] {
+  animation: ui-drawer-in 0.18s ease-out;
+}
+dialog.ui-modal[open] {
+  animation: ui-modal-in 0.14s ease-out;
+}
+@keyframes ui-drawer-in {
+  from {
+    transform: translateX(2rem);
+    opacity: 0;
+  }
+}
+@keyframes ui-modal-in {
+  from {
+    transform: translateY(0.5rem) scale(0.98);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.ui-drawer[open],
+  dialog.ui-modal[open] {
+    animation: none;
+  }
+}
+
+/* Impressão (fichas de campo, Fase 2): papel branco, tinta econômica, sem navegação. */
+@media print {
+  :root,
+  :root[data-theme] {
+    --background: #fff;
+    --surface: #fff;
+    --surface-muted: #fff;
+    --line: #999;
+    --ink: #000;
+    --ink-muted: #333;
+    --ink-faint: #666;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

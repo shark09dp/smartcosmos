@@ -1,0 +1,89 @@
+/**
+ * Cliente HTTP da API do SmartCosmos. O token de acesso vive só na MEMÓRIA (nunca em localStorage); a sessão é renovada
+ * pelo cookie httpOnly de /auth/refresh. Use apiFetch/api SOMENTE para a nossa API (o token não pode vazar).
+ */
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8030/api/v1";
+export const AUTH_EXPIRED_EVENT = "sc-auth-expired";
+
+let accessToken: string | null = null;
+let refreshing: Promise<boolean> | null = null;
+
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
+export function hasAccessToken() {
+  return accessToken !== null;
+}
+
+/** Troca o cookie de renovação por um token de acesso novo. Uma renovação por vez (requisições paralelas esperam a mesma). */
+export function refreshSession(): Promise<boolean> {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const res = await fetch(`${API_URL}/auth/refresh`, { method: "POST", credentials: "include" });
+      if (!res.ok) {
+        accessToken = null;
+        return false;
+      }
+      accessToken = (await res.json()).access_token;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setTimeout(() => {
+        refreshing = null;
+      }, 0);
+    }
+  })();
+  return refreshing;
+}
+
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const send = () => {
+    const headers = new Headers(init.headers || {});
+    if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+    if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    return fetch(`${API_URL}${path}`, { ...init, headers, credentials: path.startsWith("/auth/") ? "include" : init.credentials });
+  };
+  let res = await send();
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    if (await refreshSession()) res = await send();
+    else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+  }
+  return res;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Texto legível do `detail` da API: texto, lista de validação (422) ou objeto. Nunca "[object Object]". */
+export function apiErrorText(detail: unknown, fallback = "Algo deu errado. Tente de novo."): string {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg).replace(/^Value error,\s*/i, "") : ""))
+      .filter(Boolean);
+    if (msgs.length) return msgs.join("; ");
+  }
+  return fallback;
+}
+
+/** JSON tipado; erro da API vira ApiError com mensagem em português. */
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await apiFetch(path, init);
+  } catch {
+    throw new ApiError(0, "Sem conexão com o servidor. Confira se a API está no ar.");
+  }
+  if (res.status === 204) return undefined as T;
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, apiErrorText(body?.detail));
+  return body as T;
+}
+
+export const json = (body: unknown) => JSON.stringify(body);

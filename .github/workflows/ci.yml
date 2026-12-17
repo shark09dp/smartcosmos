@@ -1,0 +1,101 @@
+name: CI
+
+# Mesmo padrão do mestre_erp: roda em push/PR para main e develop. Sem deploy nesta fase (uso local).
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cosmos
+          POSTGRES_PASSWORD: cosmos
+          POSTGRES_DB: cosmos_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cosmos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://cosmos:cosmos@localhost:5432/cosmos_test
+      SECRET_KEY: ci-only-not-a-secret-ci-only-not-a-secret
+      # Chave SÓ do CI (banco descartável, sem dado real). As de verdade ficam no .env local, fora do repositório.
+      FIELD_ENCRYPTION_KEYS: uB__La7dqJHrSMNnDNWJsBr9NFe6W_U22whR5DbV8es=
+      LICENSE_MODE: personal
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Sintaxe e imports
+        run: python -m compileall -q src
+      - name: Banco vazio montado só pelas migrations
+        run: alembic upgrade head
+      - name: Migrations sem diferença para os modelos
+        run: alembic check
+      - name: Carga idempotente (catálogo de câmeras), duas vezes
+        run: python -m src.cli seed && python -m src.cli seed
+      - name: Testes
+        run: pytest -q
+      - name: Licenças (modo pessoal)
+        run: python scripts/license_gate.py --mode personal
+      - name: Licenças (modo comercial, lembrete do BL-001)
+        run: python scripts/license_gate.py --mode commercial
+
+  frontend:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8030/api/v1
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Tipos
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+      - name: Lint
+        run: npx eslint src
+      - name: Ajuda em dia com as telas (guias, rotas, abas e cobertura do menu)
+        run: npm run check:help
+      - name: Licenças npm
+        run: npm run check:licenses
+      - name: Build
+        run: npx next build
+
+  docker:
+    # As imagens precisam construir (o compose local depende delas). Não publica nada.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Imagem da API/workers
+        run: docker build -t smartcosmos-backend backend
+      - name: Imagem do frontend
+        run: docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:8030/api/v1 -t smartcosmos-frontend frontend
