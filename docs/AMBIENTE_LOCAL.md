@@ -67,6 +67,14 @@ npm run dev
 
 Workers fora do Docker: `celery -A src.workers.celery_app worker -Q light,heavy,ai --pool=solo` (no Windows, use `--pool=solo`).
 
+### Dados de referência (Fase 2)
+- **Efemérides** (`de421.bsp`, 17 MB): já vêm na imagem Docker. Fora do Docker, são baixadas no primeiro uso para `backend/data/ephemeris` (fora do Git).
+- **Eventos e cidades:** o worker `light` gera o ano atual e o seguinte e carrega as ~170 mil cidades do GeoNames ao subir. Para forçar à mão:
+  - `docker compose exec backend python -m src.cli events 2027 2028`
+  - `docker compose exec backend python -m src.cli geonames`
+  - ou os botões em Admin › Sistema › Dados de referência.
+- **Previsão do tempo:** os termos da MET Norway pedem um contato no User-Agent. Ponha no `.env` da raiz, por exemplo `MET_USER_AGENT=SmartCosmos/0.2 seu-email@exemplo.com`, e rode `docker compose up -d backend`.
+
 ## 4. Testes (os mesmos do CI)
 - Backend: na pasta `backend`, rode `.\venv\Scripts\python -m pytest`. Os testes usam o banco do `.env` dentro de uma transação desfeita no fim e não deixam sujeira.
 - Frontend: veja a Definition of Done no [CLAUDE.md](../CLAUDE.md).

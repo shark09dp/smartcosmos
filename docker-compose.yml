@@ -12,6 +12,7 @@ x-backend-env: &backend-env
   REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
   STORAGE_ROOT: /data/storage
   CORS_ORIGINS: http://localhost:3030,http://127.0.0.1:3030
+  MET_USER_AGENT: ${MET_USER_AGENT:-SmartCosmos/0.2}
 
 x-worker: &worker
   build: ./backend

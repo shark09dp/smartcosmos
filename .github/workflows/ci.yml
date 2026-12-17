@@ -47,6 +47,13 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
+      # Efemérides do JPL (DE421, ~17 MB): baixadas do JPL só na primeira vez, depois vêm do cache.
+      - uses: actions/cache@v5
+        with:
+          path: backend/data/ephemeris
+          key: ephemeris-de421
+      - name: Efemérides
+        run: python -c "from src.services.astro import ephemeris; ephemeris.eph(); print('DE421 ok')"
       - name: Sintaxe e imports
         run: python -m compileall -q src
       - name: Banco vazio montado só pelas migrations
@@ -55,6 +62,8 @@ jobs:
         run: alembic check
       - name: Carga idempotente (catálogo de câmeras), duas vezes
         run: python -m src.cli seed && python -m src.cli seed
+      - name: Calendário de um ano, duas vezes (upsert por código)
+        run: python -m src.cli events 2027 && python -m src.cli events 2027
       - name: Testes
         run: pytest -q
       - name: Licenças (modo pessoal)

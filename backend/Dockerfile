@@ -1,4 +1,4 @@
-# Imagem da API e dos workers (mesma imagem na Fase 1; a imagem científica dos workers chega na Fase 3).
+# Imagem da API e dos workers (mesma imagem nas Fases 1 e 2; a imagem científica dos workers chega na Fase 3).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONUTF8=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -10,6 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends tzdata ca-certi
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
+
+# Efemérides do JPL (DE421, ~17 MB) dentro da imagem: a API e os workers calculam sem baixar nada ao subir.
+ENV EPHEMERIS_DIR=/app/data/ephemeris
+RUN python -c "from skyfield.api import Loader; Loader('/app/data/ephemeris', verbose=False)('de421.bsp')"
 
 COPY alembic.ini ./
 COPY migrations ./migrations

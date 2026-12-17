@@ -36,6 +36,13 @@
   --neutral-soft: #1e2534;
   --neutral-ink: #c7cedb;
   --overlay: rgb(0 0 0 / 0.6);
+  /* Séries dos gráficos (paleta categórica validada com o validador da skill dataviz: tema escuro e papel branco,
+     todos os pares). Ordem fixa por entidade: 1 alvo, 2 núcleo da Via Láctea, 3 Lua. */
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-night: #05070b;
+  --viz-twilight: #1d2333;
   color-scheme: dark;
 }
 
@@ -70,6 +77,12 @@
   --neutral-soft: #140000;
   --neutral-ink: #d94040;
   --overlay: rgb(0 0 0 / 0.75);
+  /* No modo vermelho a cor não separa as séries: o traço (contínuo, tracejado, pontilhado) e o rótulo na ponta fazem isso. */
+  --viz-1: #ff4d4d;
+  --viz-2: #d43535;
+  --viz-3: #a82424;
+  --viz-night: #000000;
+  --viz-twilight: #120000;
   color-scheme: dark;
 }
 
@@ -159,6 +172,20 @@ dialog.ui-modal[open] {
     --ink: #000;
     --ink-muted: #333;
     --ink-faint: #666;
+    --viz-night: #e8e8e8;
+    --viz-twilight: #f6f6f6;
+  }
+  /* Ficha de campo: A4, margens econômicas, nada cortado entre páginas. */
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .print-avoid-break {
+    break-inside: avoid;
   }
   .no-print {
     display: none !important;

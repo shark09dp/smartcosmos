@@ -5,7 +5,10 @@
 - ai: chamadas aos provedores de IA (espera de rede).
 Tarefas devem ser idempotentes: `acks_late` + `reject_on_worker_lost` devolvem a tarefa à fila se o worker cair.
 """
+import os
+
 from celery import Celery
+from celery.signals import worker_ready
 from celery.schedules import crontab
 from kombu import Queue
 
@@ -21,6 +24,9 @@ celery_app.conf.update(
         "src.workers.tasks.ping_heavy": {"queue": "heavy"},
         "src.workers.tasks.ping_ai": {"queue": "ai"},
         "src.workers.tasks.expire_quota_reservations": {"queue": "light"},
+        "src.workers.tasks.generate_events": {"queue": "light"},
+        "src.workers.tasks.load_geonames": {"queue": "light"},
+        "src.workers.tasks.ensure_reference_data": {"queue": "light"},
     },
     task_acks_late=True,
     task_reject_on_worker_lost=True,
@@ -31,8 +37,18 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     beat_schedule={
         "expirar-reservas-de-cota": {"task": "src.workers.tasks.expire_quota_reservations", "schedule": crontab(minute=5)},
+        "dados-de-referencia": {"task": "src.workers.tasks.ensure_reference_data", "schedule": crontab(minute=20, hour=3, day_of_month=1)},
     },
 )
+
+
+
+@worker_ready.connect
+def _on_worker_ready(sender=None, **_):
+    """O worker da fila leve confere os dados de referência (eventos, cidades) assim que sobe."""
+    if os.environ.get("WORKER_NAME") == "light":
+        sender.app.send_task("src.workers.tasks.ensure_reference_data", queue="light")
+
 
 # O comando do compose é `celery -A src.workers.celery_app ...`: o Celery procura `app`/`celery` no módulo.
 app = celery_app

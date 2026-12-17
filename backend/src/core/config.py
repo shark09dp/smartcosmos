@@ -27,6 +27,15 @@ class Settings(BaseSettings):
     LICENSE_MODE: Literal["personal", "commercial"] = "personal"
 
     STORAGE_ROOT: str = "storage"
+
+    # Efemérides do JPL (DE421, 1900-2053) para Sol, Lua e planetas. Baixadas no build da imagem; fora do Docker, no 1º uso.
+    EPHEMERIS_DIR: str = "data/ephemeris"
+    EPHEMERIS_FILE: str = "de421.bsp"
+    # Previsão do tempo (MET Norway). Os termos deles pedem que o User-Agent identifique o app e um contato
+    # (ex.: "SmartCosmos/0.2 voce@exemplo.com"). Sem contato, a MET pode recusar as chamadas.
+    MET_USER_AGENT: str = "SmartCosmos/0.2"
+    # Cidades (GeoNames, CC BY 4.0): carregadas uma vez pelo worker; busca local, sem chamadas externas por pesquisa.
+    GEONAMES_BASE_URL: str = "https://download.geonames.org/export/dump"
     CORS_ORIGINS: str = ""
     DB_ECHO: bool = False
 

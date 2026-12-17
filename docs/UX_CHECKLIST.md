@@ -25,11 +25,16 @@ Critérios:
 | Admin › Usuários / Planos | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 👁 |
 | Admin › IA | ✅ "sem chave cadastrada" | ✅ | ✅ | ✅ teste de conexão | ✅ | ✅ | 👁 |
 | Admin › Sistema | — | ✅ | ✅ | ✅ filas | ✅ | ✅ | 👁 |
+| Calendário (mês e lista) | ✅ "nenhum evento com esses filtros" | ✅ + "calculando o ano…" | ✅ | ✅ gaveta do evento | ✅ | ✅ | 👁 |
+| Planejador (noite e sessões) | ✅ "cadastre um local" / "nenhuma sessão" | ✅ | ✅ | ✅ salvar sessão | ✅ | ✅ | 👁 |
+| Sessão e ficha de campo | — | ✅ | ✅ 404 em português | ✅ checklist e notas | ✅ | ✅ | 👁 |
+| Locais | ✅ "cadastre seu primeiro local" | ✅ | ✅ | ✅ | ✅ | ✅ | 👁 |
+| Tutoriais (lista e artigo) | ✅ | — | ✅ tutorial inexistente | — | ✅ | ✅ | 👁 |
 | Ajuda (central e artigo) | ✅ busca sem resultado | — | — | — | — | ✅ | 👁 |
 
 ## Padrões
 - **Tema escuro nativo.** O **modo vermelho** (tecla R ou botão flutuante) troca só os tokens de cor e fica salvo no navegador. Ele preserva a adaptação dos olhos ao escuro no campo.
-- **Impressão:** `@media print` usa fundo branco, texto preto e esconde o menu. As fichas de campo (Fase 2) seguem esse padrão.
+- **Impressão:** `@media print` usa fundo branco, texto preto e esconde o menu. A ficha de campo e os tutoriais saem em A4 (margem de 12 mm, sem cortar blocos no meio).
 - **Atalhos:**
   - ⌘K / Ctrl+K: paleta de comandos;
   - F1 ou Ctrl+/: ajuda;

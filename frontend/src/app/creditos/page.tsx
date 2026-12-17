@@ -13,9 +13,10 @@ interface Licenses {
 }
 
 const SOURCES = [
-  { name: "International Meteor Organization (IMO)", use: "Calendário de chuvas de meteoros (Fase 2)", credit: "Source: International Meteor Organization (IMO) – www.imo.net", url: "https://www.imo.net" },
-  { name: "NASA/GSFC: Fred Espenak", use: "Previsões de eclipses solares (Fase 2)", credit: "Eclipse Predictions by Fred Espenak, NASA/GSFC", url: "https://eclipse.gsfc.nasa.gov" },
-  { name: "JPL / NASA", use: "Efemérides para Sol, Lua e planetas, via Skyfield (Fase 2)", credit: "JPL Planetary and Lunar Ephemerides", url: "https://ssd.jpl.nasa.gov" },
+  { name: "International Meteor Organization (IMO)", use: "Parâmetros das chuvas de meteoros (radiante, ZHR, longitude solar do pico) no calendário", credit: "Source: International Meteor Organization (IMO) – www.imo.net", url: "https://www.imo.net" },
+  { name: "JPL / NASA: efemérides DE421, via Skyfield", use: "Posições do Sol, da Lua e dos planetas: crepúsculos, fases, eclipses, oposições e conjunções são calculados pelo SmartCosmos a partir delas", credit: "JPL Planetary and Lunar Ephemerides DE421; Skyfield (Brandon Rhodes, MIT)", url: "https://ssd.jpl.nasa.gov" },
+  { name: "MET Norway (Instituto Meteorológico da Noruega)", use: "Previsão de nuvens, vento, temperatura e orvalho no planejador", credit: "Dados meteorológicos: MET Norway, licença CC BY 4.0", url: "https://api.met.no" },
+  { name: "GeoNames", use: "Lista de cidades para a busca de locais e para sugerir o fuso horário", credit: "GeoNames (geonames.org), licença CC BY 4.0", url: "https://www.geonames.org" },
 ];
 
 const JS = [

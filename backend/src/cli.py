@@ -2,6 +2,10 @@
 
     python -m src.cli create-admin --email voce@exemplo.com --name "Seu Nome"   (pede a senha no terminal)
     python -m src.cli seed                                                      (catálogo de câmeras; idempotente)
+    python -m src.cli events 2027 2028                                          (calcula e grava os eventos dos anos)
+    python -m src.cli geonames                                                  (baixa e carrega as cidades do GeoNames)
+
+No Docker, eventos e cidades são carregados sozinhos pelo worker ao subir; estes comandos servem fora dele.
 
 O primeiro superadmin nasce aqui (nunca pela API) e recebe o plano Personal (sem limites).
 """
@@ -47,6 +51,29 @@ async def seed() -> None:
     print(f"Catálogo de câmeras: {n} modelos conferidos.")
 
 
+async def events(years: list[int]) -> None:
+    from .services.astro import store
+
+    for y in years:
+        async with AsyncSessionLocal() as db:
+            n = await store.store_year(db, y)
+            await db.commit()
+        print(f"{y}: {n} eventos gravados.")
+    await engine.dispose()
+
+
+async def load_geonames() -> None:
+    from .services import geonames
+
+    print("Baixando cidades do GeoNames (cerca de 10 MB)...")
+    zip_bytes, admin1 = await geonames.download()
+    async with AsyncSessionLocal() as db:
+        n = await geonames.load(db, zip_bytes, admin1)
+        await db.commit()
+    await engine.dispose()
+    print(f"{n} cidades carregadas.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -54,6 +81,9 @@ def main() -> None:
     ca.add_argument("--email", required=True)
     ca.add_argument("--name", required=True)
     sub.add_parser("seed")
+    ev = sub.add_parser("events")
+    ev.add_argument("years", nargs="+", type=int)
+    sub.add_parser("geonames")
     args = parser.parse_args()
     if args.cmd == "create-admin":
         password = os.environ.get("ADMIN_PASSWORD") or getpass.getpass("Senha (mín. 8, letras e números): ")
@@ -62,6 +92,10 @@ def main() -> None:
         asyncio.run(create_admin(args.email, args.name, password))
     elif args.cmd == "seed":
         asyncio.run(seed())
+    elif args.cmd == "events":
+        asyncio.run(events(args.years))
+    elif args.cmd == "geonames":
+        asyncio.run(load_geonames())
 
 
 if __name__ == "__main__":

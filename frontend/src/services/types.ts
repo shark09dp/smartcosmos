@@ -139,3 +139,193 @@ export interface Meta {
   registration_open: boolean;
   environment: string;
 }
+
+// ---------------------------------------------------------------- Fase 2: céu, calendário e planejador
+
+export interface SkyLocation {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  elevation_m: number;
+  timezone: string;
+  bortle: number | null;
+  notes: string | null;
+  is_default: boolean;
+  geoname_id: number | null;
+}
+
+export interface GeoPlace {
+  geoname_id: number;
+  name: string;
+  admin1: string | null;
+  country_code: string;
+  latitude: number;
+  longitude: number;
+  elevation_m: number | null;
+  population: number;
+  timezone: string;
+}
+
+export interface Target {
+  key: string;
+  name: string;
+  designation: string;
+  kind: string;
+  difficulty: "iniciante" | "intermediario" | "avancado";
+  focal_min_mm: number;
+  focal_max_mm: number;
+  tip: string;
+  magnitude?: number | null;
+  size_arcmin?: number;
+}
+
+export interface TargetRank {
+  key: string;
+  name: string;
+  kind: string;
+  difficulty: string;
+  max_alt_dark: number | null;
+  best_time: string | null;
+  hours_moonless: number;
+  hours_dark: number;
+}
+
+export interface TimeWindow {
+  start: string;
+  end: string;
+  hours: number;
+}
+
+export interface Track {
+  max_alt_dark: number | null;
+  best_time: string | null;
+  hours_dark: number;
+  hours_moonless: number;
+  windows: TimeWindow[];
+  rise: string | null;
+  set: string | null;
+}
+
+export interface SeriesPoint {
+  t: string;
+  sun: number;
+  moon: number;
+  core: number;
+  target?: number;
+}
+
+export interface NightProfile {
+  date: string;
+  timezone: string;
+  sun: Record<"sunset" | "civil_dusk" | "nautical_dusk" | "astronomical_dusk" | "astronomical_dawn" | "nautical_dawn" | "civil_dawn" | "sunrise", string | null>;
+  moon: { rise: string | null; set: string | null; illumination: number; phase_deg: number; phase_name: string };
+  dark_hours: number;
+  moonless_dark_hours: number;
+  dark_windows: TimeWindow[];
+  moonless_windows: TimeWindow[];
+  milky_way_core: Track;
+  target: (Track & { key: string; name: string; kind: string; ra_hours: number | null; dec_deg: number | null; moon_separation_deg: number }) | null;
+  rating: "excelente" | "boa" | "regular" | "ruim";
+  summary: string[];
+  series?: SeriesPoint[];
+}
+
+export interface RigInfo {
+  id: string;
+  name: string;
+  camera: string;
+  optic: string;
+  mount: string | null;
+  mount_type: string;
+  focal_mm: number;
+  f_number: number;
+  tracking: boolean;
+  best_iso: number | null;
+}
+
+export interface Recommendation {
+  mode: "landscape" | "deep_sky" | "moon" | "planet";
+  notes: string[];
+  exposure_s?: number;
+  exposure?: string;
+  iso?: string;
+  aperture?: string;
+  lights?: number | null;
+  integration_min?: number | null;
+  interval_s?: number;
+  white_balance?: string;
+  calibration?: Record<string, { count: number; how: string }>;
+  framing?: { fov_w_deg: number; fov_h_deg: number; target_size_deg: number; ratio: number; verdict: string; text: string } | null;
+  exposure_math?: ExposureReport;
+}
+
+export interface PlaceInfo {
+  id: string | null;
+  name: string;
+  latitude: number;
+  longitude: number;
+  elevation_m: number;
+  timezone: string;
+  bortle: number | null;
+}
+
+export interface NightPlan {
+  location: PlaceInfo;
+  rig: RigInfo | null;
+  profile: NightProfile;
+  recommendation: Recommendation;
+}
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface ImagingSession {
+  id: string;
+  title: string;
+  night_date: string;
+  status: "planned" | "done" | "cancelled";
+  location_id: string | null;
+  rig_id: string | null;
+  event_id: string | null;
+  target_key: string | null;
+  checklist: ChecklistItem[];
+  notes: string | null;
+  plan: { location: PlaceInfo; rig: RigInfo | null; night: NightProfile; recommendation: Recommendation; computed_at: string };
+  created_at: string;
+  updated_at: string;
+}
+
+export type EventKind = "moon_phase" | "season" | "opposition" | "elongation" | "conjunction" | "eclipse_solar" | "eclipse_lunar" | "meteor_shower";
+
+export interface AstroEvent {
+  id: string;
+  code: string;
+  kind: EventKind;
+  title: string;
+  summary: string;
+  starts_at: string | null;
+  peak_at: string;
+  ends_at: string | null;
+  importance: 1 | 2 | 3;
+  source: "calculated" | "imo";
+  data: Record<string, unknown>;
+}
+
+export interface WeatherHour {
+  t: string;
+  cloud: number | null;
+  humidity: number | null;
+  temperature: number | null;
+  dew_point: number | null;
+  wind: number | null;
+}
+
+export interface NightWeather {
+  hours: WeatherHour[];
+  assessment: { available: boolean; message?: string; verdict?: "limpo" | "parcial" | "encoberto"; average_cloud?: number | null; clear_hours?: number; max_wind_ms?: number; dew_risk?: boolean; notes?: string[] };
+  source: string;
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Activity, Database, RadioTower, Send } from "lucide-react";
+import { Activity, CalendarDays, Database, MapPin, RadioTower, Send } from "lucide-react";
 import { Button, Card, DataTable, ErrorState, KpiCard, PageHeader, SkeletonCard, StatusBadge, useToast } from "@/src/components/ui";
 import { useLoad } from "@/src/hooks/useLoad";
 import { ApiError, api } from "@/src/services/http";
@@ -20,12 +20,30 @@ interface TaskState {
   result: { queue: string; worker: string } | null;
 }
 
+interface Reference {
+  geonames_places: number;
+  event_years: Record<string, number>;
+  events_version: number;
+  wanted_years: number[];
+}
+
 const QUEUES = ["light", "heavy", "ai"] as const;
 const QUEUE_LABEL: Record<string, string> = { light: "Leve", heavy: "Pesada", ai: "IA" };
 
 export default function AdminSistemaPage() {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => api<SystemStatus>("/admin/system"));
+  const ref = useLoad(() => api<Reference>("/admin/system/reference"));
+
+  const enqueue = async (path: string, ok: string) => {
+    try {
+      await api(path, { method: "POST" });
+      toast.success(ok);
+      setTimeout(ref.reload, 4000);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Não foi possível enfileirar.");
+    }
+  };
   const [pings, setPings] = useState<Record<string, TaskState | null>>({});
   const [running, setRunning] = useState(false);
 
@@ -59,7 +77,7 @@ export default function AdminSistemaPage() {
     <>
       <PageHeader
         title="Sistema e filas"
-        subtitle="Saúde do banco, da fila e dos workers."
+        subtitle="Saúde do banco, da fila e dos workers, e os dados de referência (cidades e calendário)."
         actions={
           <>
             <Button variant="secondary" onClick={reload}>
@@ -101,6 +119,44 @@ export default function AdminSistemaPage() {
                 },
               ]}
             />
+          </Card>
+          <Card className="space-y-3">
+            <h2 className="font-semibold text-ink">Dados de referência</h2>
+            <p className="text-sm text-ink-muted">
+              Carregados sozinhos pelo worker da fila leve ao subir e todo dia 1º. Use os botões só se algo faltar.
+            </p>
+            {ref.data && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-line p-3">
+                  <div>
+                    <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                      <MapPin className="h-4 w-4 text-ink-faint" aria-hidden /> Cidades (GeoNames)
+                    </p>
+                    <p className="text-xs text-ink-muted">{ref.data.geonames_places.toLocaleString("pt-BR")} cidades carregadas</p>
+                  </div>
+                  <Button size="sm" variant="secondary" onClick={() => enqueue("/admin/system/reference/geonames", "Carga das cidades enfileirada (1 a 3 minutos).")}>
+                    Recarregar
+                  </Button>
+                </div>
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-line p-3">
+                  <div>
+                    <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                      <CalendarDays className="h-4 w-4 text-ink-faint" aria-hidden /> Calendário astronômico
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      Anos prontos: {Object.keys(ref.data.event_years).sort().join(", ") || "nenhum"} (versão do cálculo {ref.data.events_version})
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => ref.data!.wanted_years.forEach((y) => enqueue(`/admin/system/reference/events/${y}`, `Cálculo de ${y} enfileirado.`))}
+                  >
+                    Recalcular {ref.data.wanted_years.join(" e ")}
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
         </div>
       )}

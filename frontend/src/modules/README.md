@@ -6,6 +6,7 @@ Cada módulo declara um manifesto (`manifest.ts`) com os itens de menu (rótulo,
 | Módulo | Conteúdo |
 |---|---|
 | `core` | Início, Equipamentos, Minha conta, Ajuda; 5 guias |
+| `ceu` | Calendário, Planejador, Locais, Tutoriais; 5 guias |
 | `admin` | Usuários, Planos, IA, Sistema; 3 guias |
 
-Módulos das próximas fases: `calendario`, `planejador`, `tutoriais`, `processamento`.
+Módulo da próxima fase: `processamento`.

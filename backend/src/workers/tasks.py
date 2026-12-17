@@ -47,4 +47,54 @@ def expire_quota_reservations() -> int:
     return asyncio.run(_expire())
 
 
+async def _with_db(fn):
+    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            result = await fn(db)
+            await db.commit()
+            return result
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="src.workers.tasks.generate_events")
+def generate_events(year: int) -> int:
+    """Calcula e grava os eventos astronômicos de um ano (idempotente, ~3 s)."""
+    from ..services.astro import store
+
+    return asyncio.run(_with_db(lambda db: store.store_year(db, int(year))))
+
+
+@celery_app.task(name="src.workers.tasks.load_geonames", time_limit=900)
+def load_geonames() -> int:
+    """Baixa e carrega as cidades do GeoNames (~150 mil). Refaz a tabela inteira."""
+    from ..services import geonames
+
+    async def run(db):
+        zip_bytes, admin1 = await geonames.download()
+        return await geonames.load(db, zip_bytes, admin1)
+
+    return asyncio.run(_with_db(run))
+
+
+@celery_app.task(name="src.workers.tasks.ensure_reference_data")
+def ensure_reference_data() -> dict:
+    """Ao subir o worker e todo dia 1º: eventos do ano atual e do próximo (ou de versão antiga do cálculo) e, se a
+    tabela estiver vazia, as cidades. Só enfileira o que falta."""
+    from ..services import geonames
+    from ..services.astro import store
+
+    async def check(db):
+        missing = [y for y in store.wanted_years() if not await store.is_ready(db, y)]
+        return missing, await geonames.count(db)
+
+    missing, places = asyncio.run(_with_db(check))
+    for y in missing:
+        generate_events.delay(y)
+    if places == 0:
+        load_geonames.delay()
+    return {"event_years_queued": missing, "geonames_queued": places == 0}
+
+
 PING_TASKS = {"light": ping_light, "heavy": ping_heavy, "ai": ping_ai}
