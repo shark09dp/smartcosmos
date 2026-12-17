@@ -1,0 +1,143 @@
+# SmartCosmos: ambiente local completo. Subir: `docker compose up -d --build` (ou iniciar.bat).
+# Portas no host diferentes das do mestre_erp (5432/8000/3000), para os dois projetos rodarem juntos:
+#   banco 5433 | redis 6380 | API 8030 | web 3030
+# Valores vêm do .env da raiz (modelo em .env.example).
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cosmos}:${POSTGRES_PASSWORD:-cosmos_local}@db:5432/${POSTGRES_DB:-cosmos_db}
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${SECRET_KEY:?defina SECRET_KEY no .env (modelo em .env.example)}
+  FIELD_ENCRYPTION_KEYS: ${FIELD_ENCRYPTION_KEYS:?defina FIELD_ENCRYPTION_KEYS no .env (modelo em .env.example)}
+  LICENSE_MODE: ${LICENSE_MODE:-personal}
+  REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
+  STORAGE_ROOT: /data/storage
+  CORS_ORIGINS: http://localhost:3030,http://127.0.0.1:3030
+
+x-worker: &worker
+  build: ./backend
+  restart: unless-stopped
+  environment: *backend-env
+  volumes:
+    - cosmos_storage:/data/storage
+  depends_on:
+    backend:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cosmos_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cosmos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cosmos_local}
+      POSTGRES_DB: ${POSTGRES_DB:-cosmos_db}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - cosmos_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cosmos} -d ${POSTGRES_DB:-cosmos_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: cosmos_redis
+    restart: unless-stopped
+    command: redis-server --save 60 1 --appendonly yes
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - cosmos_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # API: aplica as migrations e a carga idempotente do catálogo ao subir, depois atende em 8030.
+  backend:
+    build: ./backend
+    container_name: cosmos_backend
+    restart: unless-stopped
+    environment: *backend-env
+    command: sh -c "alembic upgrade head && python -m src.cli seed && uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers"
+    ports:
+      - "127.0.0.1:8030:8000"
+    volumes:
+      - cosmos_storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Fila leve: EXIF, proxies, score de frames (Fase 3). Várias tarefas ao mesmo tempo.
+  worker-light:
+    <<: *worker
+    container_name: cosmos_worker_light
+    command: celery -A src.workers.celery_app worker -Q light -n light@%h --concurrency=4 --loglevel=INFO
+    healthcheck: &worker-health
+      test: ["CMD-SHELL", "celery -A src.workers.celery_app inspect ping -d $$WORKER_NAME@$$HOSTNAME --timeout 5 >/dev/null"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
+    environment:
+      <<: *backend-env
+      WORKER_NAME: light
+
+  # Fila pesada: empilhamento e tratamento em alta resolução (Fase 4). Uma tarefa por vez, memória limitada,
+  # processo novo a cada tarefa (não acumula memória).
+  worker-heavy:
+    <<: *worker
+    container_name: cosmos_worker_heavy
+    command: celery -A src.workers.celery_app worker -Q heavy -n heavy@%h --concurrency=1 --max-tasks-per-child=1 --loglevel=INFO
+    mem_limit: 6g
+    healthcheck: *worker-health
+    environment:
+      <<: *backend-env
+      WORKER_NAME: heavy
+
+  # Fila de IA: chamadas ao provedor (espera de rede, pouca CPU).
+  worker-ai:
+    <<: *worker
+    container_name: cosmos_worker_ai
+    command: celery -A src.workers.celery_app worker -Q ai -n ai@%h --concurrency=8 --loglevel=INFO
+    healthcheck: *worker-health
+    environment:
+      <<: *backend-env
+      WORKER_NAME: ai
+
+  # Agendador: limpeza de reservas de cota vencidas e, nas próximas fases, arquivos temporários e eventos.
+  beat:
+    <<: *worker
+    container_name: cosmos_beat
+    command: celery -A src.workers.celery_app beat --loglevel=INFO --schedule /tmp/celerybeat-schedule
+    # Beat não atende HTTP: o healthcheck herdado da imagem (porta 8000) não serve. Ele está vivo se gravou o agendamento.
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /tmp/celerybeat-schedule"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8030/api/v1}
+    container_name: cosmos_frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3030:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  cosmos_pg:
+  cosmos_redis:
+  cosmos_storage:

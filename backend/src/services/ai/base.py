@@ -1,0 +1,37 @@
+"""Interface comum dos provedores de IA (docs/DECISOES.md D-002).
+
+Todo adaptador recebe a chave já aberta (só em memória, durante a chamada) e devolve tipos simples. A lógica de qual
+provedor/modelo usar, teto de gasto e registro de uso fica em `router.py`, nunca no adaptador.
+"""
+from dataclasses import dataclass, field
+from typing import Protocol
+
+
+class AIProviderError(RuntimeError):
+    """Falha do provedor com mensagem segura para exibir (nunca contém a chave)."""
+
+
+@dataclass
+class ModelInfo:
+    id: str
+    label: str
+
+
+@dataclass
+class GenerationResult:
+    text: str
+    model: str
+    tokens_in: int = 0
+    tokens_out: int = 0
+    raw_meta: dict = field(default_factory=dict)
+
+
+class LLMProvider(Protocol):
+    name: str
+
+    async def list_models(self) -> list[ModelInfo]:
+        """Modelos de texto disponíveis para a chave. Também serve de teste de conexão (não gasta tokens)."""
+        ...
+
+    async def generate(self, *, model: str, system: str, prompt: str, max_output_tokens: int, temperature: float) -> GenerationResult:
+        ...

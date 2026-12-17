@@ -1,0 +1,80 @@
+# Ambiente local
+
+## 1. Primeira vez
+1. Instale e abra o **Docker Desktop**.
+2. Na raiz do projeto, crie o `.env`:
+   ```powershell
+   copy .env.example .env
+   ```
+3. Preencha no `.env`:
+   - `SECRET_KEY`: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+   - `FIELD_ENCRYPTION_KEYS`: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+     - **Guarde essa chave.** Sem ela, as chaves de IA gravadas no banco não podem ser lidas (basta cadastrá-las de novo).
+4. Suba tudo:
+   ```powershell
+   docker compose up -d --build
+   ```
+   Ou dê dois cliques em `iniciar.bat`. A primeira vez demora alguns minutos.
+5. Crie seu administrador (pede a senha no terminal):
+   ```powershell
+   docker compose exec backend python -m src.cli create-admin --email voce@exemplo.com --name "Seu Nome"
+   ```
+   Ele entra no plano **Personal** (sem limites).
+6. Abra http://localhost:3030 e entre.
+7. Em **Admin › Sistema**, clique em **Testar filas**: as três (leve, pesada, IA) devem responder.
+8. Em **Admin › IA**:
+   - cole a chave do Gemini (do Google AI Studio);
+   - clique em **Testar conexão** e ative o provedor.
+
+   A chave grátis do Gemini serve para validação: o Google pode usar o conteúdo enviado para treinar modelos. Não envie nada sensível.
+
+## 2. Dia a dia
+| Ação | Comando |
+|---|---|
+| Subir | `docker compose up -d` |
+| Subir com código novo | `docker compose up -d --build` |
+| Ver situação | `docker compose ps` (os 8 serviços devem estar `healthy`) |
+| Logs | `docker compose logs -f backend` (ou `worker-heavy`, `frontend`...) |
+| Parar | `docker compose stop` |
+| Apagar tudo, **inclusive o banco e os arquivos** | `docker compose down -v` |
+
+### Portas
+- Web: 3030
+- API: 8030
+- Postgres: 5433
+- Redis: 6380
+
+Elas foram escolhidas para não chocar com os outros projetos da máquina (mestre_erp, pokedex-tcg, smartpost). Os serviços só escutam em `127.0.0.1`.
+
+## 3. Desenvolvimento com recarga automática
+```powershell
+docker compose up -d db redis
+docker compose stop backend frontend   # libera 8030 e 3030, se estiverem de pé
+
+# backend
+cd backend
+python -m venv venv; .\venv\Scripts\Activate
+pip install -r requirements.txt -r requirements-dev.txt
+copy .env.example .env   # mesmos SECRET_KEY e FIELD_ENCRYPTION_KEYS da raiz
+alembic upgrade head; python -m src.cli seed
+uvicorn src.main:app --reload --port 8030
+
+# frontend (outro terminal)
+cd frontend
+npm ci
+npm run dev
+```
+
+Workers fora do Docker: `celery -A src.workers.celery_app worker -Q light,heavy,ai --pool=solo` (no Windows, use `--pool=solo`).
+
+## 4. Testes (os mesmos do CI)
+- Backend: na pasta `backend`, rode `.\venv\Scripts\python -m pytest`. Os testes usam o banco do `.env` dentro de uma transação desfeita no fim e não deixam sujeira.
+- Frontend: veja a Definition of Done no [CLAUDE.md](../CLAUDE.md).
+
+## 5. Problemas comuns
+| Sintoma | Causa e solução |
+|---|---|
+| `port is already allocated` | Outro container usa a porta. Rode `docker ps` e pare o outro projeto, ou troque a porta no `docker-compose.yml`. |
+| Backend reinicia sem parar | `.env` sem `SECRET_KEY` ou `FIELD_ENCRYPTION_KEYS`. Veja `docker compose logs backend`. |
+| Login funciona, mas a sessão some ao recarregar | O cookie de renovação só vale em `localhost`. Use http://localhost:3030, não o IP. |
+| "Chave não pode ser lida" no Admin › IA | `FIELD_ENCRYPTION_KEYS` mudou. Cadastre a chave de novo. Para trocar a chave sem perder nada, ponha a nova **antes** da antiga, separadas por vírgula. |

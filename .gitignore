@@ -23,7 +23,7 @@ storage/
 backend/storage/
 
 # Modelos de IA de terceiros (ex.: GraXpert, CC BY-NC-SA): nunca no repositório público (docs/DECISOES.md D-001)
-models/
+/models/
 *.onnx
 
 # Backups do banco: têm dados pessoais
