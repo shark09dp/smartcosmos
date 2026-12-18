@@ -12,11 +12,14 @@ navegador ──► frontend (Next.js, :3030)
                  │ envia tarefas                 ▲
                  ▼                               │
               redis (:6380) ──► worker-light  (concorrência 4: diagnósticos, previews)
-                           ├──► worker-heavy  (1 tarefa por vez, 6 GB, processo novo por tarefa: empilhamento)
+                           ├──► worker-heavy  (1 tarefa por vez, 6 GB, processo novo por tarefa: empilhamento e versão final)
                            ├──► worker-ai     (concorrência 8: chamadas ao Gemini/Claude)
                            └──◄ beat          (agenda limpezas: reservas de cota vencidas, temporários)
               volume cosmos_storage: arquivos do usuário (backend e workers)
+              pasta ./models (só leitura, fora do Git): modelos do GraXpert para os workers light/heavy
 ```
+
+- **Duas imagens do backend:** `Dockerfile` (leve: API, beat e worker de IA) e `Dockerfile.worker` (científica: workers light e heavy, com astropy, rawpy, sep, astroalign, scipy, scikit-image, OpenCV e onnxruntime; com `LICENSE_MODE=personal`, também o bm3d). A API não carrega nenhuma biblioteca de imagem.
 
 - A API **nunca** processa imagem: cria o job, reserva a cota e devolve na hora; o worker faz o trabalho e confirma ou libera a cota.
 - Ao subir, a API roda `alembic upgrade head` e a carga idempotente (catálogo de equipamentos).
@@ -42,7 +45,28 @@ navegador ──► frontend (Next.js, :3030)
 ### Tabelas (Fase 2)
 - **Céu:** `locations` (locais do usuário, com fuso e Bortle), `geo_places` (cidades GeoNames, carregadas pelo worker), `astro_events` (eventos por ano, chave estável `code`) e `imaging_sessions` (sessão planejada: local, kit, alvo, checklist e foto do plano em JSONB).
 
-Próximas fases: `astro_frames` e `processing_jobs`. Os tutoriais ficam no frontend (`content/tutorials`), versionados com o código.
+### Tabelas (Fases 3 e 4)
+- **Frames:** `astro_frames` (arquivo enviado a uma sessão; tipo, caminho relativo no volume, sha256 único por sessão, EXIF, métricas e decisão da pessoa).
+- **Processamento:** `processing_jobs` (empilhamento, prévia e versão final do tratamento, Copiloto; parâmetros, resultado, reservas de cota e o job de origem).
+
+Os tutoriais ficam no frontend (`content/tutorials`), versionados com o código.
+
+### Processamento (Fases 3 e 4)
+```
+upload cru (streaming) ─► volume ─► analyze_frame (light): EXIF, estrelas/HFR/excentricidade/fundo, previews
+                                         │
+             diagnóstico determinístico (API, services/frames/diagnosis.py): nota, avisos, sugestão
+                                         │
+POST /stack ─► run_stack (heavy): masters ─► calibração no Bayer ─► debayer ─► alinhamento ─► integração (2 passadas)
+                                         │                                      stack.fits + before.jpg
+POST /process ─► run_process (prévia na light, final na heavy): gradiente ─► cor ─► stretch ─► ruído ─► exportação
+POST /copilot ─► run_copilot (ai): só os fatos (services/copilot.py) ─► texto marcado como IA
+```
+- **Upload:** corpo cru (sem multipart), gravado em blocos de 1 MB; cota reservada pelo `Content-Length` e confirmada pelo tamanho real; arquivo repetido na sessão (mesmo sha256) não duplica.
+- **Imagens no navegador:** links assinados `/files/<token>` (JWT curto, só o dono), porque `<img>` não manda o token.
+- **Progresso e cancelamento:** no Redis (`job:<id>`); a tela atualiza a cada 3 s enquanto há algo rodando.
+- **Cotas:** armazenamento (frames e saídas), `full_stacks` por empilhamento, `max_lights_per_stack` (usa os de melhor nota), `max_export_px` na versão final e `ai_reports` no Copiloto.
+- **Uso não comercial:** GraXpert (modelos em `models/graxpert/<bge|denoise>/<versão>/model.onnx`) e bm3d só com `LICENSE_MODE=personal`; sem eles, método estatístico e wavelet.
 
 ### Céu e planejamento (Fase 2)
 - `services/astro/` calcula tudo com **Skyfield + JPL DE421** (1900–2053), sem serviço externo:
@@ -79,8 +103,8 @@ Próximas fases: `astro_frames` e `processing_jobs`. Os tutoriais ficam no front
 | `components/ui` | design system (botões, campos, cartões, gavetas, avisos, toasts, confirmação) |
 | `components/shell` | layout: menu lateral, paleta ⌘K, guarda do admin |
 | `components/help` + `help/` | ajuda contextual (F1), registro de guias, busca |
-| `modules/` | manifestos dos módulos (menu + ajuda): `core`, `ceu`, `admin` |
-| `features/` | telas por domínio (equipamentos, céu/planejador, admin de IA) |
+| `modules/` | manifestos dos módulos (menu + ajuda): `core`, `ceu`, `processar`, `admin` |
+| `features/` | telas por domínio (equipamentos, céu/planejador, processamento, admin de IA) |
 | `content/` | tutoriais (texto versionado, imprimíveis) |
 | `providers/` | tema/modo vermelho e sessão |
 | `services/` | `http.ts` (renovação automática do token) e tipos da API |

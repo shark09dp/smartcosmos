@@ -131,9 +131,9 @@ Decisões de produto ou jurídicas vão em `docs/DECISOES.md`; pendências em `d
 ## 7. Status e roadmap
 - **Fase 1 (concluída):** Docker, auth, cotas, equipamentos e calculadoras, admin de IA, shell com modo vermelho e ajuda.
 - **Fase 2 (concluída):** calendário astronômico (efemérides com `skyfield` + JPL DE421, chuvas da IMO, eclipses calculados), locais (GeoNames), previsão do tempo (MET Norway), planejador de noite e sessões, fichas de campo e tutoriais imprimíveis.
-- **Fase 3:** upload assíncrono, leitura de RAW/FITS, diagnóstico de frames e previews.
-- **Fase 4:** empilhamento, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA.
+- **Fase 3 (concluída):** upload em streaming, leitura de RAW/FITS/TIFF, diagnóstico de frames e previews (imagem científica separada, `Dockerfile.worker`).
+- **Fase 4 (concluída):** empilhamento com calibração e rejeição, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA. Próximos passos em BL-013.
 
 ## 8. Pontos em aberto
-- Imagem científica do worker (astropy, astroalign, sep, rawpy etc.) só entra na Fase 3, em imagem separada para não pesar a API.
+- Adaptador do GraXpert ainda não validado com os modelos reais; diagnóstico precisa de ajuste com sessões reais (BL-013).
 - Revisão jurídica dos termos antes de abrir para outras pessoas (BL-003).

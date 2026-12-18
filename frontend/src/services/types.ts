@@ -294,7 +294,8 @@ export interface ImagingSession {
   target_key: string | null;
   checklist: ChecklistItem[];
   notes: string | null;
-  plan: { location: PlaceInfo; rig: RigInfo | null; night: NightProfile; recommendation: Recommendation; computed_at: string };
+  /** Sessão criada só para processar fotos (sem local) não tem perfil da noite nem recomendação. */
+  plan: { location?: PlaceInfo; rig: RigInfo | null; night?: NightProfile; recommendation?: Recommendation; computed_at: string };
   created_at: string;
   updated_at: string;
 }
@@ -328,4 +329,149 @@ export interface NightWeather {
   hours: WeatherHour[];
   assessment: { available: boolean; message?: string; verdict?: "limpo" | "parcial" | "encoberto"; average_cloud?: number | null; clear_hours?: number; max_wind_ms?: number; dew_risk?: boolean; notes?: string[] };
   source: string;
+}
+
+// ---------------------------------------------------------------- Fases 3 e 4: frames e processamento
+
+export type FrameType = "light" | "dark" | "flat" | "bias";
+export type Severity = "danger" | "warning" | "info";
+
+export interface FrameFlag {
+  code: string;
+  severity: Severity;
+  label: string;
+}
+
+export interface FrameMetrics {
+  stars?: number;
+  hfr_px?: number | null;
+  fwhm_px?: number | null;
+  eccentricity?: number | null;
+  elongation_deg?: number | null;
+  background?: number | null;
+  noise?: number | null;
+  star_snr?: number | null;
+  saturated_pct?: number | null;
+  median?: number | null;
+  mean?: number | null;
+  std?: number | null;
+}
+
+export interface Frame {
+  id: string;
+  session_id: string;
+  frame_type: FrameType;
+  filename: string;
+  ext: string;
+  size_bytes: number;
+  status: "uploaded" | "analyzing" | "ready" | "failed";
+  error: string | null;
+  captured_at: string | null;
+  exif: { exposure_s?: number; iso?: number; gain?: number; temp_c?: number; camera?: string; width?: number; height?: number; color?: string; bayer?: string | null; filter?: string; focal_mm?: number };
+  metrics: FrameMetrics;
+  user_decision: "accept" | "reject" | null;
+  has_preview: boolean;
+  created_at: string;
+  thumb_url: string | null;
+  preview_url: string | null;
+  score: number | null;
+  flags: FrameFlag[];
+  suggested: "accept" | "reject" | null;
+  decision: "accept" | "reject" | null;
+  duplicate: boolean;
+}
+
+export interface Finding {
+  code: string;
+  severity: Severity;
+  title: string;
+  detail: string;
+}
+
+export interface Diagnosis {
+  summary: {
+    counts: Record<FrameType, number>;
+    lights_measured: number;
+    lights_accepted: number;
+    integration_s: number;
+    integration_label: string;
+    exposures_s: number[];
+    isos: number[];
+    medians: { hfr_px: number | null; stars: number | null; background: number | null; eccentricity: number | null; fwhm_px: number | null };
+    pending: number;
+    failed: number;
+  };
+  findings: Finding[];
+  ready_to_stack: boolean;
+}
+
+export type JobKind = "stack" | "process_preview" | "process" | "copilot";
+export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+
+export interface Job {
+  id: string;
+  session_id: string;
+  kind: JobKind;
+  status: JobStatus;
+  source_job_id: string | null;
+  params: Record<string, unknown> & { preset?: string; params?: ProcessParams; formats?: string[]; light_ids?: string[]; dark_ids?: string[]; flat_ids?: string[]; bias_ids?: string[]; limited_from?: number | null };
+  result: Record<string, unknown> & {
+    used?: string[];
+    dropped?: { id: string; reason: string }[];
+    integration_s?: number;
+    width?: number;
+    height?: number;
+    noise_gain?: number;
+    rejected_pct?: number;
+    masters?: Record<string, boolean>;
+    report?: { gradient?: string; denoise?: string; color_factors?: number[] | null; export_size?: [number, number] };
+    text?: string;
+    model?: string;
+    ai_generated?: boolean;
+  };
+  error: string | null;
+  progress: number;
+  stage: string | null;
+  duration_s: number | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  urls: Record<string, string>;
+}
+
+export interface ProcessParams {
+  gradient: "none" | "auto" | "ai";
+  gradient_strength: number;
+  color_calibration: boolean;
+  stretch: number;
+  background_level: number;
+  denoise: "none" | "wavelet" | "bm3d" | "ai";
+  denoise_strength: number;
+  contrast: number;
+  saturation: number;
+  crop_pct: number;
+}
+
+export interface ProcessingOptions {
+  presets: { key: string; label: string; params: ProcessParams }[];
+  gradient_methods: { key: string; label: string }[];
+  denoise_methods: { key: string; label: string }[];
+  formats: string[];
+  supported_exts: string[];
+  max_upload_mb: number;
+  max_lights_per_stack: number | null;
+  max_export_px: number | null;
+  noncommercial_allowed: boolean;
+}
+
+export interface ProcessingSession {
+  id: string;
+  title: string;
+  night_date: string;
+  status: "planned" | "done" | "cancelled";
+  has_plan: boolean;
+  rig_name: string | null;
+  counts: Record<FrameType, number>;
+  size_bytes: number;
+  stack_thumb_url: string | null;
 }

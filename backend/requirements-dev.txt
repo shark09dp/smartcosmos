@@ -1,4 +1,5 @@
-# Dependências de desenvolvimento/teste (não vão para a imagem).
--r requirements.txt
+# Dependências de desenvolvimento/teste (não vão para a imagem). Inclui as do worker: os testes cobrem o processamento
+# de imagem, e o license_gate do CI confere essas licenças também. Os componentes não comerciais ficam de fora.
+-r requirements-worker.txt
 pytest==9.2.0
 pytest-asyncio==1.5.0

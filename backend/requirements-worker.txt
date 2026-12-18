@@ -1,0 +1,36 @@
+# Imagem científica dos workers light e heavy (Dockerfile.worker; Fases 3 e 4). A API NÃO instala estes pacotes.
+# Aprovados em 2026-12-18 (docs/DECISOES.md D-009). Todos passam no license_gate em modo commercial.
+# Versões conferidas com `pip freeze` em 2026-12-18.
+-r requirements.txt
+
+# Leitura de arquivos: FITS e estatística (BSD-3), RAW de câmera via LibRaw (MIT; LibRaw LGPL-2.1/CDDL), TIFF 16-bit (BSD-3)
+astropy==8.0.3
+rawpy==0.28.0
+tifffile==2026.12.12
+pillow==13.0.0
+
+# Estrelas e alinhamento: SEP/Source Extractor (LGPL-3/BSD), astroalign (MIT)
+sep==1.4.1
+astroalign==2.6.2
+
+# Numérico e imagem: scipy (BSD-3), scikit-image (BSD-3), OpenCV sem GUI (Apache-2.0)
+scipy==1.18.1
+scikit-image==0.26.0
+opencv-python-headless==5.1.0.95
+# Wavelets (MIT): dependência opcional do scikit-image, usada no denoise wavelet (padrão do Auto-Cosmos)
+PyWavelets==1.10.0
+
+# Execução de modelos ONNX (MIT). Os modelos do GraXpert (CC BY-NC-SA) NÃO vêm no pacote: ficam em models/, fora do
+# Git, e só são carregados com LICENSE_MODE=personal (core/license_mode.py).
+onnxruntime==1.32.0
+
+# Dependências indiretas fixadas para builds reproduzíveis
+astropy-iers-data==0.2026.12.14.0.39.43
+pyerfa==2.0.1.5
+PyYAML==6.0.5
+packaging==26.3
+imageio==2.38.2
+lazy-loader==0.6
+networkx==3.7
+flatbuffers==26.12.11
+protobuf==7.37.0

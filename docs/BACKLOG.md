@@ -38,10 +38,10 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 - [ ] Bloquear por e-mail e IP no Redis (por exemplo, 5 erros em 15 min), com aviso claro na tela.
 - [ ] Obrigatório antes de expor o app fora de `localhost`.
 
-### BL-006 — Imagem científica do worker (Fase 3)
-- [ ] Criar uma imagem separada para `worker-light` e `worker-heavy` com astropy, astroalign, sep, photutils, rawpy, scikit-image, opencv-python-headless e ccdproc.
-- [ ] Manter a API leve, sem essas dependências.
-- [ ] Rodar o `license-gate` também na imagem do worker.
+### BL-006 — Imagem científica do worker (Fase 3) ✅ (2026-12-18)
+- [x] Criar uma imagem separada para `worker-light` e `worker-heavy` (`Dockerfile.worker`) com astropy, astroalign, sep, rawpy, scipy, scikit-image, opencv-python-headless, PyWavelets, Pillow, tifffile e onnxruntime. O photutils e o ccdproc não foram necessários: o SEP mede as estrelas e a calibração é feita no nosso código.
+- [x] Manter a API leve, sem essas dependências.
+- [x] Rodar o `license-gate` também na imagem do worker.
 
 ### BL-007 — Ajuda: tours e "pergunte ao manual"
 - [ ] Tour guiado de primeiro uso (como no mestre_erp).
@@ -73,6 +73,16 @@ Hoje a ficha e os tutoriais saem pelo "Imprimir / Salvar como PDF" do navegador,
 - [ ] Kit com Barlow/redutor do inventário (hoje o fator vai no campo do telescópio).
 - [ ] Smartphones: mais modelos (iPhone, Pixel) depois de conferir sensor e resolução do modo noturno; Unistellar Odyssey/Odyssey Pro (dados do sensor divergem entre fontes).
 - [ ] Sugestão de item para o catálogo direto pela tela ("meu equipamento não está na lista").
+
+### BL-013 — Processamento: próximos passos (sugestões de 2026-12-18)
+- [ ] Validar o adaptador do GraXpert com os modelos reais (o contrato de entrada e saída foi implementado pelo código-fonte público; os testes cobrem só a ausência do modelo e o bloqueio em modo comercial).
+- [ ] Testar com RAW reais de várias câmeras (CR2 da T3i, CR3, NEF, ARW, DNG do Galaxy S25+, FITS do Seestar) e ajustar os limites do diagnóstico com sessões reais.
+- [ ] Aplicar `retention_days_raw` do plano (apagar originais antigos, mantendo os resultados), com aviso antes.
+- [ ] Upload retomável (arquivo grande que cai no meio recomeça do ponto onde parou).
+- [ ] Empilhar sessões diferentes do mesmo alvo (várias noites) e flat-darks.
+- [ ] Drizzle 2x para focais curtas e redução de estrelas no tratamento.
+- [ ] Debayer melhor que o bilinear (VNG/AHD) e calibração de cor fotométrica (PCC, junto com plate solving).
+- [ ] Prévia do tratamento mais rápida para imagens muito grandes (cache do empilhamento reduzido).
 
 ## Ideias pós-MVP
 - Plate solving e PCC (calibração de cor fotométrica).

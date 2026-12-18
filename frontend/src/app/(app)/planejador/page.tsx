@@ -184,20 +184,26 @@ export default function PlanejadorPage() {
           {data.sessions.map((s) => {
             const done = s.checklist.filter((i) => i.done).length;
             return (
-              <Link key={s.id} href={`/planejador/${s.id}`} className="block rounded-xl border border-line bg-surface p-4 hover:border-accent">
+              <Link key={s.id} href={s.plan.night ? `/planejador/${s.id}` : `/processar/${s.id}`} className="block rounded-xl border border-line bg-surface p-4 hover:border-accent">
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-medium text-ink">{s.title}</p>
                   <StatusBadge tone={STATUS[s.status].tone}>{STATUS[s.status].label}</StatusBadge>
                 </div>
                 <p className="mt-1 text-sm text-ink-muted">
-                  {formatNightDate(s.night_date)} · {s.plan.location?.name ?? "local apagado"}
+                  {formatNightDate(s.night_date)} · {s.plan.night ? (s.plan.location?.name ?? "local apagado") : "só processamento"}
                 </p>
                 <p className="mt-2 flex flex-wrap gap-2 text-xs text-ink-faint">
-                  <span>{RATING[s.plan.night.rating].label}</span>
-                  <span>·</span>
-                  <span>
-                    Checklist {done}/{s.checklist.length}
-                  </span>
+                  {s.plan.night ? (
+                    <>
+                      <span>{RATING[s.plan.night.rating].label}</span>
+                      <span>·</span>
+                      <span>
+                        Checklist {done}/{s.checklist.length}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Sessão sem plano da noite</span>
+                  )}
                 </p>
               </Link>
             );

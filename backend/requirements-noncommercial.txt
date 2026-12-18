@@ -1,0 +1,6 @@
+# Componentes de USO NÃO COMERCIAL (docs/DECISOES.md D-001; desligamento em docs/BACKLOG.md BL-001).
+# Só entram na imagem do worker com LICENSE_MODE=personal (build arg do Dockerfile.worker). NÃO instale no venv local:
+# o license_gate --mode commercial da Definition of Done falharia, de propósito.
+bm3d==4.0.3
+# dependência do bm3d, também de uso não comercial (o PyWavelets, MIT, já vem do requirements-worker.txt)
+bm4d==4.2.5

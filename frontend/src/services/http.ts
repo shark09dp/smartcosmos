@@ -87,3 +87,42 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const json = (body: unknown) => JSON.stringify(body);
+
+/** Endereço absoluto de um link assinado da API (`/files/<token>`), para <img> e downloads. */
+export const fileUrl = (path: string | null | undefined) => (path ? `${API_URL}${path}` : "");
+
+/**
+ * Envia um arquivo cru (sem multipart) com barra de progresso. XMLHttpRequest porque o fetch não informa o progresso
+ * do envio. Renova a sessão e tenta uma vez de novo se o token venceu no meio de um lote grande.
+ */
+export function uploadFile<T>(path: string, file: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+  const send = () =>
+    new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `${API_URL}${path}`);
+      if (accessToken) xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () => {
+        let body: unknown = null;
+        try {
+          body = JSON.parse(xhr.responseText);
+        } catch {
+          body = null;
+        }
+        resolve({ status: xhr.status, body });
+      };
+      xhr.onerror = () => reject(new ApiError(0, "Sem conexão com o servidor. Confira se a API está no ar."));
+      xhr.onabort = () => reject(new ApiError(0, "Envio cancelado."));
+      signal?.addEventListener("abort", () => xhr.abort());
+      xhr.send(file);
+    });
+  return (async () => {
+    let res = await send();
+    if (res.status === 401 && (await refreshSession())) res = await send();
+    if (res.status < 200 || res.status >= 300) {
+      throw new ApiError(res.status, apiErrorText((res.body as { detail?: unknown } | null)?.detail, "Não foi possível enviar o arquivo."));
+    }
+    return res.body as T;
+  })();
+}
