@@ -1,0 +1,305 @@
+"""Tarefas das Fases 3 e 4: análise de frame (light), empilhamento e tratamento (heavy; preview na light) e Copiloto (ai).
+
+As bibliotecas científicas são importadas DENTRO das tarefas: este módulo também é carregado pelo beat e pelo worker
+de IA, que usam a imagem leve (sem astropy, rawpy, sep...).
+Banco: cada fase abre e fecha a própria conexão (`_db`); o cálculo pesado roda fora de qualquer transação.
+"""
+import asyncio
+import logging
+import shutil
+import uuid
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from ..core.config import settings
+from ..models.processing import AstroFrame, ProcessingJob
+from ..models.user import User
+from ..services import jobs, storage
+from .celery_app import celery_app
+
+log = logging.getLogger(__name__)
+UNEXPECTED = "Erro inesperado no processamento. Tente de novo; se repetir, veja o log do worker."
+
+
+def _db(fn):
+    async def run():
+        engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+        try:
+            async with AsyncSession(engine, expire_on_commit=False) as db:
+                out = await fn(db)
+                await db.commit()
+                return out
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+# ------------------------------------------------------------------ análise de frame (fila light)
+
+TYPE_HINTS = (("dark", "dark"), ("flat", "flat"), ("bias", "bias"), ("offset", "bias"), ("light", "light"))
+
+
+@celery_app.task(name="src.workers.processing_tasks.analyze_frame", time_limit=600, soft_time_limit=540)
+def analyze_frame(frame_id: str) -> str:
+    fid = uuid.UUID(frame_id)
+
+    async def load(db):
+        f = await db.get(AstroFrame, fid, with_for_update=True)
+        if f is None:
+            return None
+        f.status, f.error = "analyzing", None
+        return {"path": f.path, "user_id": f.user_id, "session_id": f.session_id, "frame_type": f.frame_type}
+
+    info = _db(load)
+    if info is None:
+        return "missing"
+    from ..services.imaging import io as imgio
+    from ..services.imaging import metrics, stretch
+
+    try:
+        frame = imgio.read_frame(storage.abs_path(info["path"]))
+        meta = imgio.read_metadata(storage.abs_path(info["path"]), frame)
+        frame_type = info["frame_type"]
+        hint = str(meta.get("image_type") or "").lower()
+        detected = next((t for word, t in TYPE_HINTS if word in hint), None)
+        if detected and detected != frame_type:
+            frame_type = detected  # o cabeçalho FITS (IMAGETYP) diz o tipo melhor que a escolha em lote
+        m = metrics.measure_light(frame) if frame_type == "light" else metrics.measure_calibration(frame)
+        stretch.save_previews(
+            stretch.display_rgb(frame),
+            storage.ensure_parent(storage.preview_rel(info["user_id"], info["session_id"], fid)),
+            storage.ensure_parent(storage.thumb_rel(info["user_id"], info["session_id"], fid)),
+        )
+        error = None
+    except imgio.UnreadableFrame as exc:
+        error, meta, m, frame_type = str(exc), {}, {}, info["frame_type"]
+    except Exception:
+        log.exception("analyze_frame %s", frame_id)
+        error, meta, m, frame_type = "Não foi possível ler este arquivo.", {}, {}, info["frame_type"]
+
+    async def save(db):
+        f = await db.get(AstroFrame, fid, with_for_update=True)
+        if f is None:
+            return
+        f.frame_type = frame_type
+        f.exif = meta
+        f.metrics = m
+        f.status = "failed" if error else "ready"
+        f.error = error
+        f.has_preview = error is None
+        taken = meta.get("date_taken")
+        if isinstance(taken, str):
+            try:
+                f.captured_at = datetime.fromisoformat(taken.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+
+    _db(save)
+    return "failed" if error else "ready"
+
+
+# ------------------------------------------------------------------ helpers de job
+
+def _start(job_id: uuid.UUID) -> dict | None:
+    async def run(db):
+        job = await jobs.start(db, job_id)
+        if job is None:
+            return None
+        user = await db.get(User, job.user_id)
+        src = await db.get(ProcessingJob, job.source_job_id) if job.source_job_id else None
+        return {"job": job, "plan_id": user.plan_id, "source": src}
+
+    return _db(run)
+
+
+def _fail(job_id: uuid.UUID, message: str, cancelled: bool = False) -> None:
+    _db(lambda db: jobs.fail(db, job_id, message, cancelled))
+
+
+def _finish(job_id: uuid.UUID, result: dict, rel_dir: str) -> None:
+    size = storage.tree_size(rel_dir)
+    _db(lambda db: jobs.finish(db, job_id, result, size))
+
+
+def _guard(job_id: uuid.UUID, body) -> str:
+    """Roda o corpo do job e transforma qualquer saída em status (cancelado, falha com mensagem, erro inesperado)."""
+    from ..services.imaging.io import UnreadableFrame
+    from ..services.imaging.stack import StackError
+
+    try:
+        body()
+        return "done"
+    except jobs.Cancelled:
+        _fail(job_id, "Cancelado por você.", cancelled=True)
+        return "cancelled"
+    except (StackError, UnreadableFrame) as exc:
+        _fail(job_id, str(exc))
+        return "failed"
+    except MemoryError:
+        _fail(job_id, "Memória insuficiente no worker para este tamanho de imagem. Tente com menos frames.")
+        return "failed"
+    except Exception:
+        log.exception("job %s", job_id)
+        _fail(job_id, UNEXPECTED)
+        return "failed"
+    finally:
+        shutil.rmtree(storage.root() / "tmp" / str(job_id), ignore_errors=True)
+
+
+# ------------------------------------------------------------------ empilhamento (fila heavy)
+
+@celery_app.task(name="src.workers.processing_tasks.run_stack", time_limit=4 * 3600, soft_time_limit=4 * 3600 - 60)
+def run_stack(job_id: str) -> str:
+    jid = uuid.UUID(job_id)
+    ctx = _start(jid)
+    if ctx is None:
+        return "skipped"
+    job: ProcessingJob = ctx["job"]
+
+    async def frames(db):
+        ids = [uuid.UUID(x) for k in ("light_ids", "dark_ids", "flat_ids", "bias_ids") for x in job.params.get(k, [])]
+        rows = (await db.execute(select(AstroFrame).where(AstroFrame.id.in_(ids), AstroFrame.user_id == job.user_id))).scalars().all()
+        return {str(r.id): r for r in rows}
+
+    def body():
+        from ..services.imaging import stack as st
+        from ..services.imaging import stretch
+
+        rows = _db(frames)
+        p = job.params
+
+        def paths(key):
+            return [storage.abs_path(rows[i].path) for i in p.get(key, []) if i in rows]
+
+        lights = [(i, storage.abs_path(rows[i].path)) for i in p["light_ids"] if i in rows]
+        inp = st.StackInputs(lights=lights, darks=paths("dark_ids"), flats=paths("flat_ids"), bias=paths("bias_ids"),
+                             sigma_low=p.get("sigma_low", 3.0), sigma_high=p.get("sigma_high", 3.0), rejection=p.get("rejection", True))
+        progress = jobs.ProgressReporter(jid)
+        out = st.stack(inp, storage.tmp_dir(jid), progress)
+        progress("Gravando o resultado", 0.98)
+        rel = storage.job_rel(job.user_id, job.session_id, jid)
+        img = out.pop("image")
+        integration = sum(((rows[i].exif or {}).get("exposure_s") or 0) for i in out["used"])
+        st.save_fits(img, storage.ensure_parent(f"{rel}/stack.fits"),
+                     {"NCOMBINE": len(out["used"]), "EXPTIME": float(integration), "SOFTWARE": "SmartCosmos"})
+        before = stretch.auto_stretch(img, linked=img.shape[2] == 1)
+        stretch.save_previews(before, storage.ensure_parent(f"{rel}/before.jpg"), storage.ensure_parent(f"{rel}/thumb.jpg"))
+        h, w, c = img.shape
+        result = {
+            **out, "integration_s": integration, "width": w, "height": h, "channels": c,
+            "files": {"fits": f"{rel}/stack.fits", "before": f"{rel}/before.jpg", "thumb": f"{rel}/thumb.jpg"},
+        }
+        _finish(jid, result, rel)
+
+    return _guard(jid, body)
+
+
+# ------------------------------------------------------------------ tratamento (preview na light, final na heavy)
+
+@celery_app.task(name="src.workers.processing_tasks.run_process", time_limit=2 * 3600, soft_time_limit=2 * 3600 - 60)
+def run_process(job_id: str) -> str:
+    jid = uuid.UUID(job_id)
+    ctx = _start(jid)
+    if ctx is None:
+        return "skipped"
+    job: ProcessingJob = ctx["job"]
+    source: ProcessingJob | None = ctx["source"]
+
+    def body():
+        from ..services.imaging import process as pr
+        from ..services.imaging import stack as st
+        from ..services.imaging import stretch
+
+        if source is None or source.status != "done" or "fits" not in (source.result.get("files") or {}):
+            raise st.StackError("O empilhamento de origem não está disponível.")
+        progress = jobs.ProgressReporter(jid)
+        progress("Abrindo o empilhamento", 0.02)
+        img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
+        preview = job.kind == "process_preview"
+        if preview:
+            img = pr.downscale(img, stretch.PREVIEW_SIDE)
+        final, report = pr.run(img, job.params["params"], progress)
+        rel = storage.job_rel(job.user_id, job.session_id, jid)
+        files = {}
+        progress("Gravando", 0.96)
+        stretch.save_previews(final, storage.ensure_parent(f"{rel}/after.jpg"), storage.ensure_parent(f"{rel}/thumb.jpg"))
+        files["after"], files["thumb"] = f"{rel}/after.jpg", f"{rel}/thumb.jpg"
+        if not preview:
+            max_px = job.params.get("max_export_px")
+            out = pr.downscale(final, max_px) if max_px else final
+            ext = {"jpg": "jpg", "png": "png", "tiff": "tif", "fits": "fits"}
+            for fmt in job.params.get("formats", ["jpg"]):
+                path = f"{rel}/final.{ext[fmt]}"
+                pr.export(out, fmt, storage.ensure_parent(path), {"SOFTWARE": "SmartCosmos"})
+                files[fmt] = path
+            report["export_size"] = [int(out.shape[1]), int(out.shape[0])]
+        _finish(jid, {"files": files, "report": report}, rel)
+
+    return _guard(jid, body)
+
+
+# ------------------------------------------------------------------ Copiloto IA (fila ai)
+
+COPILOT_SYSTEM = (
+    "Você é o Copiloto do SmartCosmos, um assistente de astrofotografia para iniciantes. Escreva em português do Brasil, "
+    "de forma clara, gentil e prática. Use SOMENTE os fatos medidos que receber: não invente números, equipamentos, alvos "
+    "nem causas que os dados não mostrem. Quando um dado não existir, diga que não foi medido. Estrutura: 1) Como foi a "
+    "noite (2 a 3 frases); 2) O que mais pesou no resultado; 3) Três ações concretas para a próxima sessão; 4) Uma "
+    "sugestão de ajuste no tratamento, se fizer sentido. No máximo 300 palavras, sem tabelas."
+)
+
+
+@celery_app.task(name="src.workers.processing_tasks.run_copilot", time_limit=300, soft_time_limit=280)
+def run_copilot(job_id: str) -> str:
+    jid = uuid.UUID(job_id)
+    ctx = _start(jid)
+    if ctx is None:
+        return "skipped"
+    job: ProcessingJob = ctx["job"]
+
+    async def call(db):
+        from ..services.ai.router import AIUnavailable, generate_for_task
+
+        user = await db.get(User, job.user_id)
+        try:
+            res = await generate_for_task(db, user, "copilot_report", system=COPILOT_SYSTEM, prompt=job.params["prompt"])
+        except AIUnavailable as exc:
+            await db.commit()  # o registro de uso com erro fica
+            await jobs.fail(db, jid, str(exc))
+            return "failed"
+        await db.commit()
+        await jobs.finish(db, jid, {"text": res.text.strip(), "model": res.model, "ai_generated": True})
+        return "done"
+
+    try:
+        return _db(call)
+    except Exception:
+        log.exception("copilot %s", job_id)
+        _fail(jid, "O provedor de IA não respondeu. Tente de novo em instantes.")
+        return "failed"
+
+
+# ------------------------------------------------------------------ limpeza (beat)
+
+@celery_app.task(name="src.workers.processing_tasks.clean_tmp")
+def clean_tmp(max_age_hours: int = 12) -> int:
+    """Apaga rascunhos de jobs e uploads interrompidos com mais de `max_age_hours`."""
+    import time
+
+    base = storage.root() / "tmp"
+    if not base.exists():
+        return 0
+    limit = time.time() - max_age_hours * 3600
+    removed = 0
+    for p in base.iterdir():
+        try:
+            if p.stat().st_mtime < limit:
+                shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            continue
+    return removed

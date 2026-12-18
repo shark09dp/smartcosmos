@@ -8,6 +8,7 @@ from .config import settings
 # Pacote/arquivo -> licença e motivo. Mesma lista usada pelo license_gate do CI.
 NONCOMMERCIAL_COMPONENTS: dict[str, str] = {
     "bm3d": "Tampere University: uso não comercial (denoise)",
+    "bm4d": "Tampere University: uso não comercial (dependência do bm3d)",
     "graxpert-models": "GraXpert AI models: CC BY-NC-SA 4.0 (gradiente, denoise, deconvolução)",
 }
 

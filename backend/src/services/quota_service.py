@@ -95,6 +95,16 @@ async def commit(db: AsyncSession, user: User, reservation_id: uuid.UUID, actual
     await db.flush()
 
 
+async def record(db: AsyncSession, user: User, kind: str, amount: int) -> None:
+    """Soma uso sem reserva (só quando a reserva já venceu e o trabalho terminou): não barra pelo limite."""
+    if amount <= 0:
+        return
+    _, used_col, _ = KINDS[kind]
+    counter = await _locked_counter(db, user.id, _period_for(kind))
+    setattr(counter, used_col, getattr(counter, used_col) + amount)
+    await db.flush()
+
+
 async def release(db: AsyncSession, user: User, reservation_id: uuid.UUID) -> None:
     await db.execute(delete(QuotaReservation).where(QuotaReservation.id == reservation_id, QuotaReservation.user_id == user.id))
 

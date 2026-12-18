@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     LICENSE_MODE: Literal["personal", "commercial"] = "personal"
 
     STORAGE_ROOT: str = "storage"
+    # Fases 3 e 4: tamanho máximo de UM arquivo enviado (RAW de 60 MP passa de 80 MB; FITS de câmera astro, de 100 MB).
+    MAX_UPLOAD_MB: int = 400
+    # Links de imagem e download assinados (o <img> do navegador não manda o token): validade em minutos.
+    FILE_URL_TTL_MINUTES: int = 30
+    # Modelos de IA de terceiros (GraXpert, CC BY-NC-SA): pasta fora do Git, montada só nos workers.
+    MODELS_DIR: str = "../models"
 
     # Efemérides do JPL (DE421, 1900-2053) para Sol, Lua e planetas. Baixadas no build da imagem; fora do Docker, no 1º uso.
     EPHEMERIS_DIR: str = "data/ephemeris"

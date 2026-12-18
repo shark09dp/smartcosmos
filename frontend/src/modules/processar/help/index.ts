@@ -1,0 +1,45 @@
+import type { HelpGuide } from "@/src/help/types";
+
+export const help: HelpGuide[] = [
+  {
+    slug: "enviar-e-diagnosticar-frames",
+    module: "processar",
+    title: "Enviar fotos e ler o diagnóstico",
+    summary: "Como enviar lights, darks, flats e bias, o que significam HFR, excentricidade e nota, e quando descartar um frame.",
+    estimatedMinutes: 4,
+    keywords: ["upload", "enviar", "raw", "cr2", "fits", "light", "dark", "flat", "bias", "hfr", "foco", "rastro", "nuvem", "diagnostico", "frame", "descartar"],
+    contexts: [{ route: "/processar" }, { route: "/processar", tab: "frames" }, { route: "/processar", tab: "diagnostico" }],
+    related: [{ label: "Tutoriais de darks e flats", href: "/tutoriais" }],
+    body: () => import("./guides/enviar-e-diagnosticar-frames"),
+  },
+  {
+    slug: "empilhamento",
+    module: "processar",
+    title: "Empilhamento",
+    summary: "O que o empilhamento faz (calibração, alinhamento, rejeição de satélites) e como ler o resultado.",
+    estimatedMinutes: 3,
+    keywords: ["empilhar", "stack", "stacking", "alinhar", "calibracao", "sigma", "satelite", "integracao", "ruido", "master"],
+    contexts: [{ route: "/processar", tab: "empilhar" }],
+    body: () => import("./guides/empilhamento"),
+  },
+  {
+    slug: "tratamento-auto-cosmos",
+    module: "processar",
+    title: "Tratamento Auto-Cosmos",
+    summary: "Presets, gradiente, cor, stretch e ruído: o que cada ajuste muda e como gerar a versão final.",
+    estimatedMinutes: 4,
+    keywords: ["tratar", "auto-cosmos", "preset", "gradiente", "poluicao luminosa", "stretch", "cor", "ruido", "denoise", "saturacao", "graxpert", "bm3d", "exportar", "tiff"],
+    contexts: [{ route: "/processar", tab: "tratar" }],
+    body: () => import("./guides/tratamento-auto-cosmos"),
+  },
+  {
+    slug: "copiloto-ia",
+    module: "processar",
+    title: "Copiloto IA",
+    summary: "O que o Copiloto recebe (só números), o que ele escreve e por que o diagnóstico é a fonte oficial.",
+    estimatedMinutes: 2,
+    keywords: ["ia", "copiloto", "relatorio", "gemini", "claude", "privacidade", "dicas"],
+    contexts: [{ route: "/processar", tab: "copiloto" }],
+    body: () => import("./guides/copiloto-ia"),
+  },
+];

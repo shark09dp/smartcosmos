@@ -89,7 +89,8 @@ class SessionIn(BaseModel):
 
     title: str = Field(min_length=1, max_length=160)
     night_date: date
-    location_id: uuid.UUID
+    # Sem local: sessão só para processar fotos (Fase 3), sem plano da noite.
+    location_id: uuid.UUID | None = None
     rig_id: uuid.UUID | None = None
     target_key: str | None = Field(default=None, max_length=40)
     event_id: uuid.UUID | None = None

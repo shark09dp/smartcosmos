@@ -36,6 +36,7 @@ export default function FichaPage({ params }: { params: Promise<{ id: string }> 
   if (loading || !data) return <SkeletonCard lines={8} />;
 
   const { session: s, night } = data;
+  if (!s.plan.night || !s.plan.recommendation || !s.plan.location) return <ErrorState message="Esta sessão não tem plano da noite: a ficha de campo não se aplica." />;
   const p = s.plan.night;
   const rec = s.plan.recommendation;
   const loc = s.plan.location;
