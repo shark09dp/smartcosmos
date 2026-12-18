@@ -75,7 +75,14 @@ Hoje a ficha e os tutoriais saem pelo "Imprimir / Salvar como PDF" do navegador,
 - [ ] Sugestão de item para o catálogo direto pela tela ("meu equipamento não está na lista").
 
 ### BL-013 — Processamento: próximos passos (sugestões de 2026-12-18)
-- [ ] Validar o adaptador do GraXpert com os modelos reais (o contrato de entrada e saída foi implementado pelo código-fonte público; os testes cobrem só a ausência do modelo e o bloqueio em modo comercial).
+- [x] Validar o adaptador do GraXpert com os modelos reais (2026-12-18). Modelos: extração de fundo 1.0.1 e denoise 3.0.2, baixados pelo GraXpert 3.0.2 oficial.
+  - Denoise idêntico ao do GraXpert (diferença média de 0,00003).
+  - Extração de fundo com correlação de 0,9985.
+- [ ] Deixar a IA do GraXpert mais rápida. No worker só com CPU (2 threads), o denoise por IA levou ~110 s numa imagem de 900×600, então uma foto inteira de 18 MP levaria dezenas de minutos. Opções:
+  - mais threads no `worker-heavy`;
+  - prévia só em versão reduzida;
+  - aviso de tempo estimado na tela;
+  - GPU.
 - [ ] Testar com RAW reais de várias câmeras (CR2 da T3i, CR3, NEF, ARW, DNG do Galaxy S25+, FITS do Seestar) e ajustar os limites do diagnóstico com sessões reais.
 - [ ] Aplicar `retention_days_raw` do plano (apagar originais antigos, mantendo os resultados), com aviso antes.
 - [ ] Upload retomável (arquivo grande que cai no meio recomeça do ponto onde parou).
