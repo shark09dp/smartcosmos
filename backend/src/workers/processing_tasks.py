@@ -18,6 +18,7 @@ from ..core.config import settings
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.user import User
 from ..services import jobs, storage
+from ..services.treatment_knowledge import TREATMENT_SYSTEM
 from .celery_app import celery_app
 
 log = logging.getLogger(__name__)
@@ -193,9 +194,92 @@ def run_stack(job_id: str) -> str:
             **out, "integration_s": integration, "width": w, "height": h, "channels": c,
             "files": {"fits": f"{rel}/stack.fits", "before": f"{rel}/before.jpg", "thumb": f"{rel}/thumb.jpg"},
         }
+        progress("Analisando a imagem para o tratamento", 0.99)
+        try:
+            result["analysis"] = _analysis(img, p.get("hints") or {}, rel)
+        except Exception:  # a análise nunca derruba um empilhamento pronto
+            log.exception("análise do empilhamento %s", job_id)
+            result["analysis_error"] = "Não foi possível analisar a imagem; peça a análise de novo na aba Tratar."
         _finish(jid, result, rel)
 
     return _guard(jid, body)
+
+
+# ------------------------------------------------------------------ análise do empilhamento (tratamento inteligente)
+
+def _analysis(img, hints: dict, rel: str) -> dict:
+    """Medidas + plate solving (se houver centro e escala) + estrelas do catálogo Gaia para a calibração fotométrica."""
+    import json
+
+    import numpy as np
+
+    from ..services.imaging import analysis as an
+    from ..services.imaging import astrometry
+
+    scale = hints.get("scale_arcsec")
+    out = an.analyze(img, scale)
+    out["hints"] = hints
+    h, w = img.shape[:2]
+    if hints.get("ra_deg") is None or not scale:
+        out["astrometry"] = {"error": "Sem centro aproximado (alvo da sessão) ou sem escala (câmera e focal do kit): sem plate solving."}
+        return out
+    try:
+        half_diag = 0.5 * float(np.hypot(w, h)) * scale / 3600
+        catalog = astrometry.query_gaia_rgb(hints["ra_deg"], hints["dec_deg"], half_diag * 1.25, max_rows=1500, max_mag=15.5)
+        sol = astrometry.solve(img.mean(axis=2), hints["ra_deg"], hints["dec_deg"], scale, catalog=catalog)
+    except astrometry.AstrometryError as exc:
+        out["astrometry"] = {"error": str(exc)}
+        return out
+    summary = sol["summary"]
+    path = f"{rel}/astrometry.json"
+    storage.ensure_parent(path).write_text(json.dumps({
+        "header": sol["header"], "width": w, "height": h,
+        "catalog": [[round(float(r["ra"]), 7), round(float(r["dec"]), 7), float(r["b"]), float(r["g"]), float(r["r"])] for r in catalog],
+    }), encoding="utf-8")
+    out["astrometry"] = {"summary": summary, "file": path}
+    out["scale_arcsec"] = summary["scale_arcsec"]
+    out["fov_deg"] = summary["fov_deg"]
+    if out["stars"].get("fwhm_px"):
+        out["stars"]["fwhm_arcsec"] = round(out["stars"]["fwhm_px"] * summary["scale_arcsec"], 2)
+    return out
+
+
+@celery_app.task(name="src.workers.processing_tasks.run_analysis", time_limit=1800, soft_time_limit=1740)
+def run_analysis(job_id: str) -> str:
+    jid = uuid.UUID(job_id)
+    ctx = _start(jid)
+    if ctx is None:
+        return "skipped"
+    job: ProcessingJob = ctx["job"]
+    source: ProcessingJob | None = ctx["source"]
+
+    def body():
+        from ..services.imaging import stack as st
+
+        if source is None or source.status != "done" or "fits" not in (source.result.get("files") or {}):
+            raise st.StackError("O empilhamento de origem não está disponível.")
+        progress = jobs.ProgressReporter(jid)
+        progress("Abrindo o empilhamento", 0.05)
+        img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
+        progress("Medindo e resolvendo a posição no céu", 0.3)
+        rel = storage.job_rel(job.user_id, job.session_id, jid)
+        result = {"analysis": _analysis(img, job.params.get("hints") or {}, rel)}
+        _finish(jid, result, rel)
+
+    return _guard(jid, body)
+
+
+def _astrometry_context(params: dict, width: int) -> dict:
+    import json
+
+    path = params.get("astrometry_file")
+    if not path:
+        return {}
+    try:
+        data = json.loads(storage.abs_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {"astrometry": {"header": data["header"], "catalog": data["catalog"]}, "factor": width / max(int(data["width"]), 1)}
 
 
 # ------------------------------------------------------------------ tratamento (preview na light, final na heavy)
@@ -220,9 +304,13 @@ def run_process(job_id: str) -> str:
         progress("Abrindo o empilhamento", 0.02)
         img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
         preview = job.kind == "process_preview"
+        full_width = img.shape[1]
         if preview:
             img = pr.downscale(img, stretch.PREVIEW_SIDE)
-        final, report = pr.run(img, job.params["params"], progress)
+        context = _astrometry_context(job.params, img.shape[1])
+        if context and context["factor"] != 1.0 and full_width != img.shape[1]:
+            context["factor"] = img.shape[1] / full_width
+        final, report = pr.run(img, job.params["params"], progress, context)
         rel = storage.job_rel(job.user_id, job.session_id, jid)
         files = {}
         progress("Gravando", 0.96)
@@ -266,7 +354,9 @@ def run_copilot(job_id: str) -> str:
 
         user = await db.get(User, job.user_id)
         try:
-            res = await generate_for_task(db, user, "copilot_report", system=COPILOT_SYSTEM, prompt=job.params["prompt"])
+            task = job.params.get("ai_task", "copilot_report")
+            system = TREATMENT_SYSTEM if task == "treatment_advice" else COPILOT_SYSTEM
+            res = await generate_for_task(db, user, task, system=system, prompt=job.params["prompt"])
         except AIUnavailable as exc:
             await db.commit()  # o registro de uso com erro fica
             await jobs.fail(db, jid, str(exc))

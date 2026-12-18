@@ -70,7 +70,12 @@ class ProcessOverrides(BaseModel):
 
     gradient: Literal["none", "auto", "ai"] | None = None
     gradient_strength: float | None = Field(default=None, ge=0, le=1)
-    color_calibration: bool | None = None
+    color_calibration: Literal["none", "stars", "photometric"] | None = None
+    scnr: float | None = Field(default=None, ge=0, le=1)
+    deconvolution: float | None = Field(default=None, ge=0, le=1)
+    star_reduction: float | None = Field(default=None, ge=0, le=1)
+    local_contrast: float | None = Field(default=None, ge=0, le=1)
+    hdr: float | None = Field(default=None, ge=0, le=1)
     stretch: float | None = Field(default=None, ge=0, le=1)
     background_level: float | None = Field(default=None, ge=0.03, le=0.3)
     denoise: Literal["none", "wavelet", "bm3d", "ai"] | None = None
@@ -87,6 +92,16 @@ class ProcessIn(BaseModel):
     overrides: ProcessOverrides = ProcessOverrides()
     preview: bool = True
     formats: list[ExportFormat] = Field(default_factory=lambda: ["jpg", "tiff"], min_length=1, max_length=4)
+
+
+class AnalyzeIn(BaseModel):
+    """Dicas para o plate solving; vazio = alvo da sessão, cabeçalho FITS e kit."""
+    model_config = ConfigDict(extra="forbid")
+
+    target_key: str | None = Field(default=None, max_length=60)
+    ra_deg: float | None = Field(default=None, ge=0, lt=360)
+    dec_deg: float | None = Field(default=None, ge=-90, le=90)
+    scale_arcsec: float | None = Field(default=None, gt=0.05, le=600)
 
 
 class CopilotIn(BaseModel):

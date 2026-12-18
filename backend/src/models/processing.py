@@ -10,7 +10,7 @@ from .base import Base, Timestamps, UUIDPk
 
 FRAME_TYPES = ("light", "dark", "flat", "bias")
 FRAME_STATUSES = ("uploaded", "analyzing", "ready", "failed")
-JOB_KINDS = ("stack", "process_preview", "process", "copilot")
+JOB_KINDS = ("stack", "process_preview", "process", "copilot", "analysis", "treatment_ai")
 JOB_STATUSES = ("queued", "running", "done", "failed", "cancelled")
 
 

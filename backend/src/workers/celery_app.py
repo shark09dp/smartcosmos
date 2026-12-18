@@ -31,6 +31,7 @@ celery_app.conf.update(
         "src.workers.processing_tasks.analyze_frame": {"queue": "light"},
         "src.workers.processing_tasks.run_stack": {"queue": "heavy"},
         "src.workers.processing_tasks.run_copilot": {"queue": "ai"},
+        "src.workers.processing_tasks.run_analysis": {"queue": "light"},
         "src.workers.processing_tasks.clean_tmp": {"queue": "light"},
     },
     task_acks_late=True,

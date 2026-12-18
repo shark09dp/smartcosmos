@@ -405,7 +405,7 @@ export interface Diagnosis {
   ready_to_stack: boolean;
 }
 
-export type JobKind = "stack" | "process_preview" | "process" | "copilot";
+export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai";
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
 export interface Job {
@@ -442,14 +442,71 @@ export interface Job {
 export interface ProcessParams {
   gradient: "none" | "auto" | "ai";
   gradient_strength: number;
-  color_calibration: boolean;
+  color_calibration: "none" | "stars" | "photometric";
+  scnr: number;
+  deconvolution: number;
   stretch: number;
   background_level: number;
   denoise: "none" | "wavelet" | "bm3d" | "ai";
   denoise_strength: number;
+  star_reduction: number;
+  local_contrast: number;
+  hdr: number;
   contrast: number;
   saturation: number;
   crop_pct: number;
+}
+
+export interface TreatmentProblem {
+  key: string;
+  severity: "danger" | "warning" | "info" | "success";
+  title: string;
+  fact: string;
+  fix: string;
+}
+
+export interface PlateSolve {
+  ra_deg: number;
+  dec_deg: number;
+  scale_arcsec: number;
+  rotation_deg: number;
+  fov_deg: [number, number];
+  matches: number;
+  rms_px: number;
+  mirrored: boolean;
+}
+
+export interface SolveHints {
+  ra_deg?: number;
+  dec_deg?: number;
+  center_source?: string;
+  scale_arcsec?: number;
+  scale_source?: string;
+  target_key?: string;
+  target_name?: string;
+  target_kind?: string;
+}
+
+export interface StackAnalysis {
+  width: number;
+  height: number;
+  channels: number;
+  scale_arcsec: number | null;
+  fov_deg: [number, number] | null;
+  stars: { fwhm_px: number | null; fwhm_arcsec: number | null; elongation: number | null; count_per_mp: number | null };
+  signal: { object_snr: number | null; extended_area_pct: number | null; dynamic_range: number | null };
+  gradient: { amplitude_pct: number | null; brightest_side: string };
+  hints?: SolveHints;
+  astrometry?: { summary?: PlateSolve; error?: string; file?: string };
+}
+
+export interface TreatmentAdvice {
+  analysis: StackAnalysis | null;
+  advice: { preset: string; params: ProcessParams; reasons: Record<string, string>; problems: TreatmentProblem[]; next_session: string[] } | null;
+  analysis_job: Job | null;
+  ai: Job | null;
+  error: string | null;
+  default_hints?: SolveHints;
 }
 
 export interface ProcessingOptions {

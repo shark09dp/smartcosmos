@@ -243,6 +243,81 @@ async def test_copiloto_so_com_fatos_e_sem_dados_pessoais(world, queued):
     assert queued[-1] == ("copilot", (job["id"],))
 
 
+ANALYSIS = {
+    "width": 3000, "height": 2000, "channels": 3, "background_snr": 40,
+    "gradient": {"amplitude_pct": 18, "brightest_side": "base", "radial_share": 0.2, "vignetting_pct": 0},
+    "signal": {"extended_area_pct": 30, "dynamic_range": 3, "object_snr": 6},
+    "stars": {"count_per_mp": 300, "fwhm_px": 3.0, "fwhm_arcsec": 6.0, "elongation": 0.05, "saturated_pct": 0.0},
+    "color": {"bg_r_over_g": 1.3, "bg_b_over_g": 0.9, "green_excess_pct": 5}, "black_clip_pct": 0, "hot_pixels_per_mp": 1,
+    "fov_deg": [3, 2], "capabilities": {"gradient_ai": False, "denoise_ai": False, "bm3d": False},
+    "astrometry": {"summary": {"ra_deg": 83.8, "dec_deg": -5.4, "scale_arcsec": 2.0}, "file": "u/x/astrometry.json"},
+}
+
+
+async def test_recomendacao_de_tratamento_e_reanalise(world, queued):
+    s = await _session(world)
+    stack_job = await _done_stack(world, s["id"])
+    stack_job.result = {**stack_job.result, "analysis": ANALYSIS, "masters": {"dark": True}}
+    await world.db.flush()
+    r = await world.client.get(f"/jobs/{stack_job.id}/advice", headers=world.ha)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    keys = {p["key"] for p in body["advice"]["problems"]}
+    assert {"gradient", "color_cast", "green", "noise"} <= keys
+    assert body["advice"]["params"]["color_calibration"] == "photometric"
+    assert (await world.client.get(f"/jobs/{stack_job.id}/advice", headers=world.hb)).status_code == 404
+    # O tratamento usa a astrometria da análise.
+    r = await world.client.post(f"/jobs/{stack_job.id}/process", json={"preset": "nebula"}, headers=world.ha)
+    assert r.json()["params"]["astrometry_file"] == "u/x/astrometry.json"
+    # Reanálise com alvo digitado: vira um job na fila light com as dicas.
+    r = await world.client.post(f"/jobs/{stack_job.id}/analyze", json={"target_key": "m42", "scale_arcsec": 2.5}, headers=world.ha)
+    assert r.status_code == 201, r.text
+    job = r.json()
+    assert job["kind"] == "analysis" and job["params"]["hints"]["scale_arcsec"] == 2.5
+    assert job["params"]["hints"]["ra_deg"] == pytest.approx(83.82, abs=0.2)
+    assert queued[-1] == ("analysis", (job["id"],))
+    again = await world.client.post(f"/jobs/{stack_job.id}/analyze", json={}, headers=world.ha)
+    assert again.status_code == 409  # já há uma em andamento
+    assert (await world.client.post(f"/jobs/{stack_job.id}/analyze", json={"target_key": "nada"}, headers=world.ha)).status_code in (404, 409, 422)
+
+
+async def test_explicacao_da_ia_so_com_fatos(world, queued):
+    s = await _session(world, title="Sítio do Fulano")
+    stack_job = await _done_stack(world, s["id"])
+    r = await world.client.post(f"/jobs/{stack_job.id}/advice/ai", headers=world.ha)
+    assert r.status_code == 409  # sem análise
+    stack_job.result = {**stack_job.result, "analysis": ANALYSIS}
+    await world.db.flush()
+    r = await world.client.post(f"/jobs/{stack_job.id}/advice/ai", headers=world.ha)
+    assert r.status_code == 201, r.text
+    job = r.json()
+    assert job["kind"] == "treatment_ai" and job["params"]["ai_task"] == "treatment_advice"
+    prompt = job["params"]["prompt"]
+    assert "Sítio do Fulano" not in prompt and "astrometry.json" not in prompt
+    assert "Modelar o fundo" in prompt  # conhecimento do problema de gradiente
+    assert queued[-1] == ("treatment_ai", (job["id"],))
+    advice = (await world.client.get(f"/jobs/{stack_job.id}/advice", headers=world.ha)).json()
+    assert advice["ai"]["id"] == job["id"]
+
+
+def test_dicas_de_plate_solving_por_prioridade():
+    from types import SimpleNamespace
+
+    from src.api.processing_routes import _hints
+    from src.schemas.processing import AnalyzeIn
+
+    session = SimpleNamespace(target_key="m31", plan={"rig": {"name": "T3i + SV48P", "pixel_um": 4.3, "focal_mm": 500}})
+    h = _hints(session, None, None)
+    assert h["center_source"].startswith("alvo") and h["target_kind"] == "galaxy"
+    assert h["scale_arcsec"] == pytest.approx(1.774, abs=0.01)
+    ref = SimpleNamespace(exif={"ra_str": "05 35 17", "dec_str": "-05 23 28", "focal_mm": 250.0, "pixel_um": 2.9})
+    h = _hints(session, ref, None)
+    assert h["center_source"] == "cabeçalho do arquivo" and h["ra_deg"] == pytest.approx(83.82, abs=0.01)
+    assert h["dec_deg"] == pytest.approx(-5.391, abs=0.01) and h["scale_arcsec"] == pytest.approx(2.393, abs=0.01)
+    h = _hints(session, ref, AnalyzeIn(ra_deg=10.0, dec_deg=41.0, scale_arcsec=3.0))
+    assert (h["ra_deg"], h["scale_arcsec"], h["center_source"]) == (10.0, 3.0, "digitado")
+
+
 async def test_apagar_sessao_apaga_arquivos_e_devolve_cota(world, queued):
     s = await _session(world)
     await _upload(world, s["id"], _fits(50))

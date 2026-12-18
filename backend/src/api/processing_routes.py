@@ -21,8 +21,9 @@ from ..core.license_mode import noncommercial_allowed
 from ..models.plan import Plan
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.sky import ImagingSession
-from ..schemas.processing import CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn
-from ..services import copilot, jobs, quota_service, storage
+from ..schemas.processing import AnalyzeIn, CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn
+from ..services import copilot, jobs, quota_service, storage, treatment_advisor, treatment_knowledge
+from ..services.astro.catalog import TARGETS_BY_KEY
 from ..services.frames import diagnosis as diag
 from ..services.frames.formats import SUPPORTED_EXTS, ext_of, family
 from ..services.imaging_options import PRESET_LABELS, PRESETS, resolve_params
@@ -387,6 +388,7 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
         "bias_ids": ready("bias") if data.use_bias else [],
         "rejection": data.rejection, "sigma_low": data.sigma_low, "sigma_high": data.sigma_high,
         "limited_from": limited,
+        "hints": _hints(s, lights[0], None),
     }
     reservations = {}
     try:
@@ -418,6 +420,10 @@ async def create_process(job_id: uuid.UUID, data: ProcessIn, user: CurrentUser, 
         raise HTTPException(status.HTTP_409_CONFLICT, "O tratamento parte de um empilhamento concluído.")
     s = await db.get(ImagingSession, src.session_id)
     params = {"preset": data.preset, "params": resolve_params(data.preset, data.overrides.model_dump(exclude_none=True))}
+    analysis, _ = await _latest_analysis(db, src)
+    astro_file = ((analysis or {}).get("astrometry") or {}).get("file")
+    if astro_file:
+        params["astrometry_file"] = astro_file
     reservations = {}
     kind = "process_preview" if data.preview else "process"
     if not data.preview:
@@ -453,7 +459,8 @@ async def create_copilot(session_id: uuid.UUID, data: CopilotIn, user: CurrentUs
         if stack_job.session_id != s.id or stack_job.kind != "stack" or stack_job.status != "done":
             raise HTTPException(status.HTTP_409_CONFLICT, "Escolha um empilhamento concluído desta sessão.")
         stack_result = stack_job.result
-        last = await db.scalar(select(ProcessingJob).where(ProcessingJob.source_job_id == stack_job.id, ProcessingJob.status == "done")
+        last = await db.scalar(select(ProcessingJob).where(ProcessingJob.source_job_id == stack_job.id, ProcessingJob.status == "done",
+                                                           ProcessingJob.kind.in_(["process", "process_preview"]))
                                .order_by(ProcessingJob.created_at.desc()).limit(1))
         if last is not None:
             process_report = {"preset": last.params.get("preset"), **(last.result.get("report") or {})}
@@ -470,6 +477,156 @@ async def create_copilot(session_id: uuid.UUID, data: CopilotIn, user: CurrentUs
     await db.refresh(job)
     await jobs.enqueue("copilot", job.id)
     return await _job_out(job, s.title)
+
+
+# ---------------------------------------------------------------- tratamento inteligente (análise e recomendação)
+
+KIND_LABELS = {"galaxy": "galáxia", "nebula": "nebulosa", "planetary": "nebulosa planetária", "dark_nebula": "nebulosa escura",
+               "region": "região de nebulosas", "milky_way": "Via Láctea", "cluster": "aglomerado aberto", "globular": "aglomerado globular"}
+
+
+def _parse_sexagesimal(text, hours: bool) -> float | None:
+    try:
+        parts = [float(x) for x in str(text).replace(":", " ").replace("h", " ").replace("m", " ").replace("s", " ").replace("d", " ").split()]
+    except ValueError:
+        return None
+    if not parts:
+        return None
+    sign = -1 if str(text).strip().startswith("-") else 1
+    v = abs(parts[0]) + (parts[1] if len(parts) > 1 else 0) / 60 + (parts[2] if len(parts) > 2 else 0) / 3600
+    return sign * v * (15 if hours else 1)
+
+
+def _hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn | None) -> dict:
+    """Centro e escala aproximados para o plate solving: o que o usuário digitou > cabeçalho do FITS > alvo da sessão;
+    escala: digitada > cabeçalho (focal e pixel) > kit da sessão."""
+    ex = (ref.exif if ref else None) or {}
+    rig = (session.plan or {}).get("rig") or {}
+    hints: dict = {}
+    target_key = (override.target_key if override and override.target_key else None) or session.target_key
+    target = TARGETS_BY_KEY.get(target_key or "")
+    if override and override.ra_deg is not None and override.dec_deg is not None:
+        hints.update(ra_deg=override.ra_deg, dec_deg=override.dec_deg, center_source="digitado")
+    elif override and override.target_key and target:
+        hints.update(ra_deg=target.ra_hours * 15, dec_deg=target.dec_deg, center_source=f"alvo {target.name}")
+    elif isinstance(ex.get("ra_deg"), (int, float)) and isinstance(ex.get("dec_deg"), (int, float)):
+        hints.update(ra_deg=float(ex["ra_deg"]), dec_deg=float(ex["dec_deg"]), center_source="cabeçalho do arquivo")
+    elif ex.get("ra_str") and ex.get("dec_str") and _parse_sexagesimal(ex["ra_str"], True) is not None:
+        hints.update(ra_deg=_parse_sexagesimal(ex["ra_str"], True), dec_deg=_parse_sexagesimal(ex["dec_str"], False), center_source="cabeçalho do arquivo")
+    elif target:
+        hints.update(ra_deg=target.ra_hours * 15, dec_deg=target.dec_deg, center_source=f"alvo {target.name}")
+    if target:
+        hints.update(target_key=target.key, target_name=target.name, target_kind=target.kind)
+    if override and override.scale_arcsec:
+        hints.update(scale_arcsec=override.scale_arcsec, scale_source="digitada")
+    elif isinstance(ex.get("focal_mm"), (int, float)) and isinstance(ex.get("pixel_um"), (int, float)) and ex["focal_mm"] > 0:
+        hints.update(scale_arcsec=round(206.265 * ex["pixel_um"] / ex["focal_mm"], 4), scale_source="cabeçalho do arquivo")
+    elif rig.get("pixel_um") and rig.get("focal_mm"):
+        hints.update(scale_arcsec=round(206.265 * rig["pixel_um"] / rig["focal_mm"], 4), scale_source=f"kit {rig.get('name') or ''}".strip())
+    return hints
+
+
+async def _latest_analysis(db, stack_job: ProcessingJob) -> tuple[dict | None, ProcessingJob | None]:
+    """Análise mais recente: do job de análise (reanálise) ou a que veio com o empilhamento."""
+    last = await db.scalar(select(ProcessingJob).where(ProcessingJob.source_job_id == stack_job.id, ProcessingJob.kind == "analysis")
+                           .order_by(ProcessingJob.created_at.desc()).limit(1))
+    if last is not None and last.status == "done":
+        return last.result.get("analysis"), last
+    return (stack_job.result or {}).get("analysis"), last
+
+
+def _advice_context(stack_job: ProcessingJob, analysis: dict) -> dict:
+    hints = analysis.get("hints") or {}
+    r = stack_job.result or {}
+    return {
+        "target_kind": hints.get("target_kind"), "target_kind_label": KIND_LABELS.get(hints.get("target_kind") or ""),
+        "target_name": hints.get("target_name"), "has_flats": bool((r.get("masters") or {}).get("flat")),
+        "frames": len(r.get("used") or []), "integration_s": r.get("integration_s"), "calibration": list((r.get("masters") or {}).keys()),
+    }
+
+
+async def _stack_for(db, user, job_id: uuid.UUID) -> ProcessingJob:
+    j = await _own_job(db, user, job_id)
+    if j.kind != "stack" or j.status != "done":
+        raise HTTPException(status.HTTP_409_CONFLICT, "A análise parte de um empilhamento concluído.")
+    return j
+
+
+@router.get("/jobs/{job_id}/advice")
+async def treatment_advice(job_id: uuid.UUID, user: CurrentUser, db: DB):
+    """Problemas da imagem e o tratamento recomendado (determinístico), mais a última explicação da IA, se houver."""
+    j = await _stack_for(db, user, job_id)
+    s = await db.get(ImagingSession, j.session_id)
+    analysis, analysis_job = await _latest_analysis(db, j)
+    out: dict = {"analysis": analysis, "advice": None, "analysis_job": None, "ai": None,
+                 "error": (j.result or {}).get("analysis_error") if analysis is None else None}
+    if analysis_job is not None:
+        out["analysis_job"] = (await _job_out(analysis_job, s.title if s else None)).model_dump(mode="json")
+    if analysis:
+        out["advice"] = treatment_advisor.advise(analysis, _advice_context(j, analysis))
+        ai_job = await db.scalar(select(ProcessingJob).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "treatment_ai")
+                                 .order_by(ProcessingJob.created_at.desc()).limit(1))
+        if ai_job is not None:
+            out["ai"] = (await _job_out(ai_job, s.title if s else None)).model_dump(mode="json")
+    if s is not None:
+        ref = None
+        light_ids = (j.params or {}).get("light_ids") or []
+        if light_ids:
+            ref = await db.get(AstroFrame, uuid.UUID(light_ids[0]))
+        out["default_hints"] = _hints(s, ref if ref is not None and ref.user_id == user.id else None, None)
+    return out
+
+
+@router.post("/jobs/{job_id}/analyze", response_model=JobOut, status_code=status.HTTP_201_CREATED)
+async def analyze_stack(job_id: uuid.UUID, data: AnalyzeIn, user: CurrentUser, db: DB):
+    j = await _stack_for(db, user, job_id)
+    running = await db.scalar(select(ProcessingJob.id).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "analysis",
+                                                             ProcessingJob.status.in_(["queued", "running"])))
+    if running:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma análise em andamento para este empilhamento.")
+    if data.target_key and data.target_key not in TARGETS_BY_KEY:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Alvo desconhecido.")
+    s = await db.get(ImagingSession, j.session_id)
+    light_ids = (j.params or {}).get("light_ids") or []
+    ref = await db.get(AstroFrame, uuid.UUID(light_ids[0])) if light_ids else None
+    hints = _hints(s, ref if ref is not None and ref.user_id == user.id else None, data)
+    # Análises antigas deste empilhamento saem (só a última vale).
+    for old in (await db.execute(select(ProcessingJob).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "analysis"))).scalars().all():
+        await _delete_job(db, user, old)
+    job = ProcessingJob(user_id=user.id, session_id=j.session_id, kind="analysis", source_job_id=j.id, params={"hints": hints})
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    await jobs.enqueue("analysis", job.id)
+    return await _job_out(job, s.title if s else None)
+
+
+@router.post("/jobs/{job_id}/advice/ai", response_model=JobOut, status_code=status.HTTP_201_CREATED)
+async def treatment_advice_ai(job_id: uuid.UUID, user: CurrentUser, db: DB):
+    """A IA explica o diagnóstico e os ajustes já escolhidos (não muda nenhum valor)."""
+    j = await _stack_for(db, user, job_id)
+    analysis, _ = await _latest_analysis(db, j)
+    if not analysis:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Analise a imagem antes de pedir a explicação.")
+    ctx = _advice_context(j, analysis)
+    advice = treatment_advisor.advise(analysis, ctx)
+    try:
+        res = await quota_service.reserve(db, user, "ai_reports", 1, ttl_minutes=30)
+    except quota_service.QuotaExceeded as exc:
+        await db.rollback()
+        raise _quota_error(exc)
+    for old in (await db.execute(select(ProcessingJob).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "treatment_ai",
+                                                             ProcessingJob.status.in_(["done", "failed", "cancelled"])))).scalars().all():
+        await _delete_job(db, user, old)
+    job = ProcessingJob(user_id=user.id, session_id=j.session_id, kind="treatment_ai", source_job_id=j.id,
+                        params={"ai_task": "treatment_advice", "prompt": treatment_knowledge.build_prompt(analysis, advice, ctx)},
+                        reservations={"ai_reports": str(res.id)})
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    await jobs.enqueue("treatment_ai", job.id)
+    s = await db.get(ImagingSession, j.session_id)
+    return await _job_out(job, s.title if s else None)
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobOut)

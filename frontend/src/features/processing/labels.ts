@@ -32,6 +32,25 @@ export const JOB_KIND: Record<JobKind, string> = {
   process_preview: "Prévia do tratamento",
   process: "Versão final",
   copilot: "Relatório do Copiloto",
+  analysis: "Análise da imagem",
+  treatment_ai: "Explicação do tratamento",
+};
+
+export const PROBLEM_TONE: Record<string, Tone> = { danger: "danger", warning: "warning", info: "info", success: "success" };
+
+/** Nome legível de cada parâmetro do tratamento (motivos da recomendação). */
+export const PARAM_LABEL: Record<string, string> = {
+  preset: "Preset",
+  gradient: "Gradiente",
+  gradient_strength: "Força do gradiente",
+  color_calibration: "Calibração de cor",
+  scnr: "Remoção do verde (SCNR)",
+  deconvolution: "Deconvolução",
+  denoise: "Método de redução de ruído",
+  denoise_strength: "Força da redução de ruído",
+  star_reduction: "Redução de estrelas",
+  hdr: "HDR (núcleos)",
+  local_contrast: "Contraste local",
 };
 
 export const FORMAT_LABEL: Record<string, string> = {

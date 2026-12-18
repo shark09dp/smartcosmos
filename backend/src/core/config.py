@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     FILE_URL_TTL_MINUTES: int = 30
     # Modelos de IA de terceiros (GraXpert, CC BY-NC-SA): pasta fora do Git, montada só nos workers.
     MODELS_DIR: str = "../models"
+    # Catálogo Gaia RGB (VizieR II/374) para plate solving e calibração de cor; primeiro o que responder.
+    VIZIER_MIRRORS: list[str] = ["https://vizier.cfa.harvard.edu", "https://vizier.cds.unistra.fr"]
 
     # Efemérides do JPL (DE421, 1900-2053) para Sol, Lua e planetas. Baixadas no build da imagem; fora do Docker, no 1º uso.
     EPHEMERIS_DIR: str = "data/ephemeris"

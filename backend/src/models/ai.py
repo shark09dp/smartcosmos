@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .base import Base, Timestamps, UUIDPk
 
 AI_PROVIDERS = ("gemini", "anthropic")
-AI_TASKS = ("copilot_report", "frame_tips", "session_advice")
+AI_TASKS = ("copilot_report", "frame_tips", "session_advice", "treatment_advice", "help_answer")
 
 
 class AIProvider(UUIDPk, Timestamps, Base):

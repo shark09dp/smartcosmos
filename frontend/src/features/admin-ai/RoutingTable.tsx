@@ -10,7 +10,9 @@ import type { AIProviderInfo, Plan, ProviderName, RoutingRow } from "@/src/servi
 export const TASK_LABEL: Record<string, string> = {
   copilot_report: "Relatório do Copiloto",
   frame_tips: "Dicas por frame",
-  session_advice: "Conselhos para a próxima sessão",
+  session_advice: "Copiloto da noite (planejador)",
+  treatment_advice: "Assistente de tratamento",
+  help_answer: "Pergunte ao manual",
 };
 
 export function RoutingTable({ initial, plans, providers, tasks }: { initial: RoutingRow[]; plans: Plan[]; providers: AIProviderInfo[]; tasks: string[] }) {
