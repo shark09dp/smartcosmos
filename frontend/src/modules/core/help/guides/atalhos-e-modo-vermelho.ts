@@ -19,6 +19,8 @@ const blocks: HelpBlock[] = [
   },
   { type: "h", text: "Ajuda" },
   { type: "p", text: "O botão **?** de cada campo explica aquele dado. Listas vazias têm \"Ver como funciona\". Todos os guias ficam na página Ajuda." },
+  { type: "p", text: "Não achou o guia? Escreva a dúvida com suas palavras na busca da ajuda e clique em **Perguntar ao manual**: a IA responde usando só o texto dos guias (marcado como Gerado por IA) e mostra quais guias usou." },
+  { type: "p", text: "O **sino** no topo reúne os avisos: lembretes de eventos do calendário e originais arquivados pela retenção do plano." },
 ];
 
 export default blocks;

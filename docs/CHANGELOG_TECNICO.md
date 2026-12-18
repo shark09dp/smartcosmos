@@ -1,5 +1,80 @@
 # Changelog técnico
 
+## [2026-12-18] Tratamento inteligente e melhorias maiores (BL-007, BL-010, BL-011, BL-013)
+
+**Objetivo:** facilitar ao máximo o tratamento. O SmartCosmos identifica o que a imagem tem de problema, recomenda o tratamento (um clique aplica) e a IA explica. Além disso:
+- novos algoritmos de empilhamento e tratamento;
+- calendário e planejador mais completos;
+- ajuda com tour e perguntas;
+- ficha de campo em PDF.
+
+**Arquivos:**
+- Tratamento inteligente:
+  - `services/imaging/analysis.py`: medidas da imagem empilhada, entre elas gradiente, vinheta, cor do fundo, verde, ruído, SNR do objeto, FWHM e alongamento das estrelas, núcleos estourados e pixels quentes.
+  - `services/treatment_advisor.py`: problemas, com fato e correção para cada um, e parâmetros recomendados.
+  - `services/treatment_knowledge.py`: base de conhecimento e prompt.
+  - Rotas `GET /jobs/{id}/advice`, `POST /jobs/{id}/analyze` e `POST /jobs/{id}/advice/ai`.
+  - Tela: `features/processing/AdvicePanel.tsx`.
+- Astrometria:
+  - `services/imaging/astrometry.py`: plate solving com dica (astroalign sobre as estrelas do Gaia) e calibração de cor fotométrica.
+  - Catálogo VizieR II/374, com espelhos em `VIZIER_MIRRORS`.
+- Novos passos do tratamento (`process.py`): deconvolução Richardson-Lucy, redução de estrelas, HDR, contraste local (CLAHE) e SCNR. A calibração de cor passa a ter `none|stars|photometric`.
+- Empilhamento (`stack.py`):
+  - debayer Malvar-He-Cutler;
+  - correção cosmética;
+  - flat-darks;
+  - drizzle 2x (Bayer);
+  - várias noites (`extra_session_ids`), cada uma com a própria calibração.
+- Upload retomável:
+  - API: `POST /sessions/{id}/uploads`, `PUT /uploads/{id}?offset=` e `DELETE /uploads/{id}`;
+  - frontend: `uploadResumable` em `http.ts`.
+- Retenção dos originais: `services/retention.py`, com beat diário às 04:50 e aviso no sino.
+- BL-011:
+  - Migration `0005`: `custom_targets`, `event_alerts`, `notifications` e `help_guide_views`; `imaging_sessions.target_key` passa a 60 caracteres.
+  - `services/custom_targets.py` e as rotas `/custom-targets`. Os alvos personalizados entram em `/targets`, no planejador e no plate solving.
+  - `services/notifications.py` (beat a cada 15 min) e `api/notification_routes.py`. Na tela: `components/shell/NotificationBell.tsx` e "Lembrar-me" no `EventDrawer`.
+  - `events.solar_eclipse_path` e `GET /events/{id}/path`. Na tela: `features/sky/EclipseMap.tsx`, com os continentes em `public/geo/land-110m.json` (Natural Earth).
+  - Copiloto da noite:
+    - backend: `services/night_copilot.py` e `GET|POST /sessions/{id}/night-copilot`, job `night_copilot` na fila `ai`;
+    - tela: `NightCopilotCard.tsx`.
+- BL-007:
+  - `components/help/FirstRunTour.tsx`.
+  - `help/ask.ts` e `components/help/AskManual.tsx`, com a rota `POST /help/ask` (tarefa `help_answer`).
+  - Métricas: `POST /help/views`, `GET /admin/help-stats` e `HelpStatsCard` em Admin › Sistema.
+- BL-010: `services/field_sheet.py` (ReportLab), a rota `GET /sessions/{id}/field-sheet.pdf` e o botão "Baixar PDF".
+- Guias de ajuda atualizados:
+  - tratamento, empilhamento, envio, calendário, planejador, sessões, primeiros passos e atalhos;
+  - os créditos ganharam Gaia/ESA, VizieR/CDS e Natural Earth.
+- Testes: `test_treatment.py`, `test_stack_extras.py`, `test_alvos_alertas.py`, `test_ajuda.py` e casos novos em `test_processing.py` (165 no total).
+
+**Regras:**
+- A IA só explica. Os valores do tratamento e o roteiro da noite vêm do cálculo, e toda saída de IA vem marcada como gerada por IA.
+- **O que vai para fora:**
+  - ao VizieR, só as coordenadas do centro da foto;
+  - aos prompts, nada de coordenadas do local, nome do local, nome de arquivo ou número de série.
+- Isolamento:
+  - alvo, lembrete, aviso e sessão de outra pessoa respondem 404;
+  - um alvo personalizado de outra pessoa é tratado como "alvo desconhecido" (422).
+- Cotas:
+  - Copiloto da noite, explicação do tratamento e Pergunte ao manual reservam `ai_reports`;
+  - o upload retomável reserva o armazenamento por 26 h.
+- Dependência nova: `reportlab==5.1.3` (BSD). O license-gate passa nos modos pessoal e comercial.
+
+**Como validar:**
+- `cd backend`:
+  - `.\venv\Scripts\python -m pytest`;
+  - `.\venv\Scripts\alembic check`;
+  - `.\venv\Scripts\python -m scripts.license_gate --mode commercial`.
+- `cd frontend`: `npx tsc --noEmit`, `npm run lint`, `npm run check:help`, `npm run check:licenses` e `npm run build`.
+- Na tela:
+  - **Processar › Tratar:** empilhe uma sessão e confira o quadro "O que a imagem tem", depois "Aplicar o tratamento recomendado" e "Explicar com IA". A IA precisa de rota para `treatment_advice` em Admin › IA.
+  - **Calendário:** abra um eclipse solar total (por exemplo, 12/08/2026) para ver o mapa da faixa, depois use "Lembrar-me" e confira o sino.
+  - **Planejador:**
+    - no botão de mira, cadastre um alvo por RA/Dec e calcule a noite;
+    - salve a sessão e use "Explicar a noite" (a IA precisa de rota para `session_advice`);
+    - na ficha, use "Baixar PDF".
+  - **Ajuda:** F1, digite uma pergunta e use "Perguntar ao manual" (a IA precisa de rota para `help_answer`).
+
 ## [2026-12-18] Fases 3 e 4: frames, diagnóstico, empilhamento, Auto-Cosmos e Copiloto
 
 **Objetivo:** enviar os frames de uma sessão (RAW, FITS, TIFF, JPEG), ver o diagnóstico frame a frame, empilhar com calibração, tratar a imagem com antes/depois e pedir ao Copiloto de IA uma explicação em linguagem simples.

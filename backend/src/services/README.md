@@ -17,7 +17,15 @@ Regras de negócio usadas pelas rotas e pelos workers.
 | `storage.py` | arquivos do usuário no volume (`u/<user>/s/<sessão>/...`), caminhos sempre relativos e presos ao `STORAGE_ROOT`, links assinados (`sign`/`verify`, JWT `typ=file`) |
 | `jobs.py` | fila de processamento: `enqueue` (tarefa + fila certa), progresso e cancelamento no Redis (`ProgressReporter` no worker), `start`/`finish`/`fail` com confirmação ou liberação das cotas |
 | `frames/` | sem dependência científica (a API usa): `formats.py` (extensões aceitas) e `diagnosis.py` (diagnóstico determinístico da sessão: nota, avisos e sugestão por frame; achados da noite) |
-| `imaging/` | **só nos workers** (imagem científica): EXIF, leitura de RAW/FITS/TIFF/JPG, métricas (SEP), stretch e previews, empilhamento (masters, calibração, debayer, alinhamento, integração em duas passadas), tratamento Auto-Cosmos e adaptador do GraXpert |
+| `imaging/` | **só nos workers** (imagem científica): EXIF, leitura de RAW/FITS/TIFF/JPG, métricas (SEP), stretch e previews, empilhamento (masters com flat-darks, calibração, correção cosmética, debayer Malvar-He-Cutler, alinhamento, integração com rejeição, drizzle 2x, várias noites), análise da imagem (`analysis.py`), plate solving e cor fotométrica (`astrometry.py`), tratamento Auto-Cosmos (com deconvolução, redução de estrelas, HDR, contraste local e SCNR) e adaptador do GraXpert |
 | `imaging_options.py` | presets do Auto-Cosmos (a API lista e valida; o worker executa) |
+| `treatment_advisor.py` | problemas da imagem empilhada (fato medido + correção) e parâmetros recomendados do tratamento; determinístico |
+| `treatment_knowledge.py` | base de conhecimento (fontes em `FONTES`) e prompt da explicação do tratamento pela IA |
+| `retention.py` | retenção dos originais pelo plano (só com empilhamento pronto; aviso no sino) |
+| `custom_targets.py` | alvos personalizados (`custom:<id>`): carregar só do dono e converter para o cálculo da noite |
+| `notifications.py` | avisos do app e lembretes de eventos (beat a cada 15 min) |
+| `night_copilot.py` | prompt do Copiloto da noite (só o plano: sem coordenadas nem nome do local) |
+| `help_answer.py` | prompt do "Pergunte ao manual" (só a pergunta e o texto dos guias) |
+| `field_sheet.py` | ficha de campo em PDF A4 (ReportLab) |
 | `copilot.py` | fatos que o Copiloto IA recebe (só números e achados; sem coordenada, nome de local, nome de arquivo ou imagem) |
 | `geonames.py` | download e carga do `cities1000`, busca por prefixo e cidade mais próxima (fuso de coordenadas soltas) |

@@ -16,10 +16,12 @@ const blocks: HelpBlock[] = [
     items: [
       { title: "Abra um evento", text: "Clique no evento (na grade do mês ou na lista) para ver o detalhe." },
       { title: "Veja do seu local", text: "Escolha um dos seus locais: o SmartCosmos calcula se o eclipse é visível daqui, a melhor hora da chuva de meteoros ou a altura do planeta." },
+      { title: "Lembrar-me", text: "Escolha a antecedência (2 horas a 1 semana) e clique em **Lembrar-me**. O aviso aparece no **sino do topo** e, se você permitir, como notificação do navegador com a aba aberta. Ainda não enviamos e-mail." },
+      { title: "Faixa do eclipse", text: "Nos eclipses solares totais e anulares, o detalhe mostra o **mapa da faixa** onde o Sol fica totalmente coberto (ou vira um anel), com o seu local marcado. É um cálculo aproximado: confira um mapa oficial antes de viajar." },
       { title: "Planeje", text: "\"Planejar sessão para este evento\" abre o planejador já com a data e o alvo certos.", href: "/planejador" },
     ],
   },
-  { type: "callout", kind: "info", text: "Fases da Lua, eclipses, planetas e estações são calculados com as efemérides do JPL (DE421). Os parâmetros das chuvas de meteoros vêm da International Meteor Organization (IMO)." },
+  { type: "callout", kind: "info", text: "Fases da Lua, eclipses, planetas e estações são calculados com as efemérides do JPL (DE421). Os parâmetros das chuvas de meteoros vêm da International Meteor Organization (IMO). O contorno dos continentes no mapa do eclipse é da Natural Earth (domínio público)." },
 ];
 
 export default blocks;

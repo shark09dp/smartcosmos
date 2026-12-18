@@ -17,6 +17,9 @@ const SOURCES = [
   { name: "JPL / NASA: efemérides DE421, via Skyfield", use: "Posições do Sol, da Lua e dos planetas: crepúsculos, fases, eclipses, oposições e conjunções são calculados pelo SmartCosmos a partir delas", credit: "JPL Planetary and Lunar Ephemerides DE421; Skyfield (Brandon Rhodes, MIT)", url: "https://ssd.jpl.nasa.gov" },
   { name: "MET Norway (Instituto Meteorológico da Noruega)", use: "Previsão de nuvens, vento, temperatura e orvalho no planejador", credit: "Dados meteorológicos: MET Norway, licença CC BY 4.0", url: "https://api.met.no" },
   { name: "GeoNames", use: "Lista de cidades para a busca de locais e para sugerir o fuso horário", credit: "GeoNames (geonames.org), licença CC BY 4.0", url: "https://www.geonames.org" },
+  { name: "ESA Gaia, via catálogo RGB de Cardiel et al. (2021)", use: "Posições e cores das estrelas para o plate solving e a calibração de cor fotométrica do tratamento (só as coordenadas do centro da foto são consultadas)", credit: "This work has made use of data from the European Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium (DPAC). Catálogo VizieR II/374 (Cardiel et al. 2021).", url: "https://www.cosmos.esa.int/gaia" },
+  { name: "VizieR (CDS, Strasbourg)", use: "Serviço de consulta do catálogo de estrelas acima", credit: "This research has made use of the VizieR catalogue access tool, CDS, Strasbourg, France.", url: "https://vizier.cds.unistra.fr" },
+  { name: "Natural Earth", use: "Contorno dos continentes no mapa da faixa dos eclipses", credit: "Made with Natural Earth (domínio público)", url: "https://www.naturalearthdata.com" },
 ];
 
 const JS = [
