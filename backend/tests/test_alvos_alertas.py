@@ -168,3 +168,16 @@ async def test_copiloto_da_noite_sem_coordenadas(world, queued):
     assert (await world.client.post(f"/sessions/{s2['id']}/night-copilot", headers=world.ha)).status_code == 409
     j = await world.db.get(ProcessingJob, uuid.UUID(job["id"]))
     assert j.reservations.get("ai_reports")
+
+
+async def test_ficha_de_campo_em_pdf(world):
+    loc = (await world.client.post("/locations", json=LOC, headers=world.ha)).json()
+    s = (await world.client.post("/sessions", json={"title": "Via Láctea no sítio", "night_date": "2027-05-08", "location_id": loc["id"],
+                                                    "target_key": "milky-way-core", "notes": "Levar casaco & café"}, headers=world.ha)).json()
+    r = await world.client.get(f"/sessions/{s['id']}/field-sheet.pdf", headers=world.ha)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert r.content.startswith(b"%PDF") and len(r.content) > 3000
+    assert 'filename="ficha-2027-05-08.pdf"' in r.headers["content-disposition"]
+    assert (await world.client.get(f"/sessions/{s['id']}/field-sheet.pdf", headers=world.hb)).status_code == 404
+    s2 = (await world.client.post("/sessions", json={"title": "Fotos", "night_date": "2027-05-08"}, headers=world.ha)).json()
+    assert (await world.client.get(f"/sessions/{s2['id']}/field-sheet.pdf", headers=world.ha)).status_code == 409

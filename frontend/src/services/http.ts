@@ -188,3 +188,20 @@ export async function uploadResumable<T>(sessionId: string, file: File, frameTyp
     }
   }
 }
+
+/** Baixa um arquivo da API com o token (ex.: PDF da ficha de campo) e salva com o nome dado. */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const res = await apiFetch(path);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new ApiError(res.status, apiErrorText(body?.detail, "Não foi possível baixar o arquivo."));
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -8,7 +8,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func, select, update
 
 from ..core.auth import DB, CurrentUser
@@ -19,7 +19,7 @@ from ..schemas.equipment import CameraSpecs, MountSpecs
 from ..schemas.sky import (
     CustomTargetIn, CustomTargetOut, EventOut, GeoPlaceOut, LocationIn, LocationOut, NightIn, SessionIn, SessionOut, SessionUpdate,
 )
-from ..services import custom_targets, geonames, planner, weather
+from ..services import custom_targets, field_sheet, geonames, planner, weather
 from ..services.astro import ephemeris as E
 from ..services.astro import events as events_calc
 from ..services.astro import local as local_calc
@@ -419,6 +419,25 @@ async def session_night(session_id: uuid.UUID, user: CurrentUser, db: DB):
         raise HTTPException(status.HTTP_409_CONFLICT, "Sessão sem local.")
     custom = await custom_targets.resolve(db, user.id, s.target_key)
     return await asyncio.to_thread(_profile, s.night_date, where, s.target_key, custom)
+
+
+@router.get("/sessions/{session_id}/field-sheet.pdf")
+async def session_field_sheet(session_id: uuid.UUID, user: CurrentUser, db: DB):
+    """Ficha de campo em PDF A4 (ReportLab), a partir do retrato salvo do plano."""
+    s = await _own_session(db, user, session_id)
+    where = (s.plan or {}).get("location")
+    if not where or not (s.plan or {}).get("night"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Esta sessão não tem plano da noite: a ficha de campo não se aplica.")
+    custom = await custom_targets.resolve(db, user.id, s.target_key)
+    try:
+        night = await asyncio.to_thread(night_calc.night_profile, s.night_date, where["latitude"], where["longitude"],
+                                        where["elevation_m"], where["timezone"], s.target_key, custom)
+    except ValueError:
+        night = None  # alvo apagado: a ficha sai sem o gráfico
+    pdf = await asyncio.to_thread(field_sheet.build, s.title, s.night_date, s.plan, night, s.checklist, s.notes)
+    name = f"ficha-{s.night_date.isoformat()}.pdf"
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                                                "Cache-Control": "no-store"})
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
