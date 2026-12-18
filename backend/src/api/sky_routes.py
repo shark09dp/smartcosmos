@@ -293,13 +293,18 @@ async def list_sessions(user: CurrentUser, db: DB, status_: Annotated[str | None
 async def create_session(data: SessionIn, user: CurrentUser, db: DB):
     if data.event_id:
         await _event(db, data.event_id)
-    plan = await _compute_plan(db, user, data.night_date, data.location_id, data.rig_id, data.target_key)
-    rig = plan["rig"]
-    tracking = bool(rig and rig["tracking"])
+    if data.location_id is None:
+        # Sessão só para processar fotos: guarda o kit (o diagnóstico usa), sem perfil da noite nem checklist.
+        rig = await rig_info(db, user, data.rig_id) if data.rig_id else None
+        plan, checklist = {"rig": rig, "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}, []
+    else:
+        plan = await _compute_plan(db, user, data.night_date, data.location_id, data.rig_id, data.target_key)
+        rig = plan["rig"]
+        checklist = planner.checklist(plan["recommendation"]["mode"], bool(rig and rig["tracking"]))
     s = ImagingSession(
         user_id=user.id, title=data.title.strip(), night_date=data.night_date, location_id=data.location_id,
         rig_id=data.rig_id, event_id=data.event_id, target_key=data.target_key, notes=data.notes, plan=plan,
-        checklist=planner.checklist(plan["recommendation"]["mode"], tracking),
+        checklist=checklist,
     )
     db.add(s)
     await db.commit()
@@ -349,6 +354,9 @@ async def session_night(session_id: uuid.UUID, user: CurrentUser, db: DB):
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(session_id: uuid.UUID, user: CurrentUser, db: DB):
+    from .processing_routes import purge_session
+
     s = await _own_session(db, user, session_id)
+    await purge_session(db, user, s)  # Fases 3 e 4: fotos, resultados e cota de armazenamento
     await db.delete(s)
     await db.commit()

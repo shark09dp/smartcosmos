@@ -14,7 +14,7 @@ from kombu import Queue
 
 from ..core.config import settings
 
-celery_app = Celery("smartcosmos", broker=settings.REDIS_URL, backend=settings.REDIS_URL, include=["src.workers.tasks"])
+celery_app = Celery("smartcosmos", broker=settings.REDIS_URL, backend=settings.REDIS_URL, include=["src.workers.tasks", "src.workers.processing_tasks"])
 
 celery_app.conf.update(
     task_queues=(Queue("light"), Queue("heavy"), Queue("ai")),
@@ -27,6 +27,11 @@ celery_app.conf.update(
         "src.workers.tasks.generate_events": {"queue": "light"},
         "src.workers.tasks.load_geonames": {"queue": "light"},
         "src.workers.tasks.ensure_reference_data": {"queue": "light"},
+        # Fases 3 e 4 (services/jobs.py manda cada uma na fila certa; o preview do tratamento vai na light)
+        "src.workers.processing_tasks.analyze_frame": {"queue": "light"},
+        "src.workers.processing_tasks.run_stack": {"queue": "heavy"},
+        "src.workers.processing_tasks.run_copilot": {"queue": "ai"},
+        "src.workers.processing_tasks.clean_tmp": {"queue": "light"},
     },
     task_acks_late=True,
     task_reject_on_worker_lost=True,
@@ -37,6 +42,7 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     beat_schedule={
         "expirar-reservas-de-cota": {"task": "src.workers.tasks.expire_quota_reservations", "schedule": crontab(minute=5)},
+        "limpar-rascunhos": {"task": "src.workers.processing_tasks.clean_tmp", "schedule": crontab(minute=35)},
         "dados-de-referencia": {"task": "src.workers.tasks.ensure_reference_data", "schedule": crontab(minute=20, hour=3, day_of_month=1)},
     },
 )

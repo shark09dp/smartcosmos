@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import admin_ai_routes, admin_routes, auth_routes, equipment_routes, me_routes, sky_routes, system_routes
+from .api import (
+    admin_ai_routes, admin_routes, auth_routes, equipment_routes, me_routes, processing_routes, sky_routes, system_routes,
+)
 from .core.config import settings
 
 
@@ -16,7 +18,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="SmartCosmos API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="SmartCosmos API", version="0.4.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,7 +29,7 @@ app.add_middleware(
 )
 
 API = "/api/v1"
-for module in (system_routes, auth_routes, me_routes, equipment_routes, sky_routes, admin_routes, admin_ai_routes):
+for module in (system_routes, auth_routes, me_routes, equipment_routes, sky_routes, processing_routes, admin_routes, admin_ai_routes):
     app.include_router(module.router, prefix=API)
 
 

@@ -13,6 +13,7 @@ x-backend-env: &backend-env
   STORAGE_ROOT: /data/storage
   CORS_ORIGINS: http://localhost:3030,http://127.0.0.1:3030
   MET_USER_AGENT: ${MET_USER_AGENT:-SmartCosmos/0.2}
+  MODELS_DIR: /models
 
 x-worker: &worker
   build: ./backend
@@ -75,9 +76,19 @@ services:
       redis:
         condition: service_healthy
 
-  # Fila leve: EXIF, proxies, score de frames (Fase 3). Várias tarefas ao mesmo tempo.
+  # Imagem científica (Dockerfile.worker) só nos workers que processam imagem. Os modelos de IA de terceiros (GraXpert)
+  # ficam na pasta ./models da máquina, fora do Git, montada só para leitura.
+  # Fila leve: EXIF, métricas e previews dos frames, preview do tratamento. Várias tarefas ao mesmo tempo.
   worker-light:
     <<: *worker
+    build: &worker-build
+      context: ./backend
+      dockerfile: Dockerfile.worker
+      args:
+        LICENSE_MODE: ${LICENSE_MODE:-personal}
+    volumes: &worker-volumes
+      - cosmos_storage:/data/storage
+      - ./models:/models:ro
     container_name: cosmos_worker_light
     command: celery -A src.workers.celery_app worker -Q light -n light@%h --concurrency=4 --loglevel=INFO
     healthcheck: &worker-health
@@ -90,10 +101,12 @@ services:
       <<: *backend-env
       WORKER_NAME: light
 
-  # Fila pesada: empilhamento e tratamento em alta resolução (Fase 4). Uma tarefa por vez, memória limitada,
+  # Fila pesada: empilhamento e tratamento em resolução cheia (Fase 4). Uma tarefa por vez, memória limitada,
   # processo novo a cada tarefa (não acumula memória).
   worker-heavy:
     <<: *worker
+    build: *worker-build
+    volumes: *worker-volumes
     container_name: cosmos_worker_heavy
     command: celery -A src.workers.celery_app worker -Q heavy -n heavy@%h --concurrency=1 --max-tasks-per-child=1 --loglevel=INFO
     mem_limit: 6g
