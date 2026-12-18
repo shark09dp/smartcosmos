@@ -1,11 +1,13 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Clock } from "lucide-react";
 import { Card, EmptyState, PageHeader, Skeleton } from "@/src/components/ui";
 import { HelpBlocks } from "@/src/components/help/HelpBlocks";
 import { useGuideBody, useGuides } from "@/src/components/help/useGuides";
+import { recordGuideView } from "@/src/help/ask";
 import { findGuide } from "@/src/help/registry";
 
 export default function GuidePage() {
@@ -13,6 +15,9 @@ export default function GuidePage() {
   const guides = useGuides();
   const guide = findGuide(guides, `${modulo}/${slug}`);
   const body = useGuideBody(guide);
+  useEffect(() => {
+    if (guide) recordGuideView(guide, "page");
+  }, [guide]);
 
   if (!guide) return <EmptyState title="Guia não encontrado" text="O endereço pode estar errado ou o guia é de uma área que você não acessa." />;
 

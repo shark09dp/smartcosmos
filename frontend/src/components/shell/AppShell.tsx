@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { HelpCircle, LogOut, Menu, Moon, Search, X } from "lucide-react";
 import { Button, cn } from "@/src/components/ui";
+import { FirstRunTour } from "@/src/components/help/FirstRunTour";
 import { HelpDrawer } from "@/src/components/help/HelpDrawer";
 import { openHelp } from "@/src/help/events";
 import { useAppearance } from "@/src/providers/AppearanceProvider";
@@ -73,6 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
       <CommandPalette />
       <HelpDrawer />
+      <FirstRunTour />
     </div>
   );
 }

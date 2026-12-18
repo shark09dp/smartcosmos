@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Clock, Search } from "lucide-react";
-import { Card, Input, PageHeader } from "@/src/components/ui";
+import { Clock, Compass, Search } from "lucide-react";
+import { Button, Card, Input, PageHeader } from "@/src/components/ui";
+import { startTour } from "@/src/components/help/FirstRunTour";
 import { useGuides } from "@/src/components/help/useGuides";
 import { guideHref } from "@/src/help/registry";
 import { searchGuides } from "@/src/help/search";
@@ -16,7 +17,15 @@ export default function AjudaPage() {
 
   return (
     <>
-      <PageHeader title="Ajuda" subtitle="Guias curtos sobre cada tela. Dica: F1 abre a ajuda da tela em que você está, sem sair dela." />
+      <PageHeader
+        title="Ajuda"
+        subtitle="Guias curtos sobre cada tela. Dica: F1 abre a ajuda da tela em que você está e também responde perguntas com suas palavras."
+        actions={
+          <Button variant="secondary" icon={Compass} onClick={startTour}>
+            Refazer o tour
+          </Button>
+        }
+      />
       <div className="relative mb-6 max-w-xl">
         <Search className="absolute top-2.5 left-3 h-4 w-4 text-ink-faint" aria-hidden />
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar (ex.: NPF, kit, modo vermelho)" className="pl-9" aria-label="Buscar na ajuda" />
