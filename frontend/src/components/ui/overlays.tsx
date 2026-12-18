@@ -26,10 +26,10 @@ function useDialog(open: boolean, onClose: () => void) {
   return ref;
 }
 
-export function Modal({ open, onClose, title, children, footer, size = "md" }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; size?: "sm" | "md" }) {
+export function Modal({ open, onClose, title, children, footer, size = "md" }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; size?: "sm" | "md" | "lg" }) {
   const ref = useDialog(open, onClose);
   return (
-    <dialog ref={ref} aria-label={title} className={cn("ui-dialog ui-modal m-auto w-[calc(100%-2rem)] rounded-xl border border-line bg-surface p-0 text-ink", size === "sm" ? "max-w-md" : "max-w-xl")}>
+    <dialog ref={ref} aria-label={title} className={cn("ui-dialog ui-modal m-auto w-[calc(100%-2rem)] rounded-xl border border-line bg-surface p-0 text-ink", size === "sm" ? "max-w-md" : size === "lg" ? "max-w-5xl" : "max-w-xl")}>
       {open && (
         <div className="flex flex-col">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">

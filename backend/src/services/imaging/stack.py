@@ -5,13 +5,15 @@ Ordem, como nos programas clássicos (DSS, Siril):
 2. cada light: (light - dark ou bias) / flat, ainda no mosaico Bayer; depois debayer bilinear;
 3. alinhamento por triângulos de estrelas (astroalign) com o melhor frame como referência; transformação de
    similaridade (translação, rotação e escala) aplicada com OpenCV;
-4. integração em DUAS passadas (cabe em memória com qualquer número de frames):
-   passada 1: média e desvio por pixel (Welford), com o fundo de cada frame igualado ao da referência;
-   passada 2: média só dos valores dentro de [média - k·σ, média + k·σ] (tira satélite, avião, pixel quente);
+4. integração: os frames alinhados (fundo igualado ao da referência) vão para um arquivo em disco (float16) e são
+   integrados por blocos de linhas, então cabe em memória com qualquer número de frames. Com 5 ou mais frames, cada
+   pixel fora de [mediana - k·σ, mediana + k·σ] (σ pelo MAD) é ignorado: tira satélite, avião e pixel quente sem que o
+   próprio outlier "puxe" o centro ou infle o desvio, o que acontece com média e desvio padrão em poucos frames;
 5. corte das bordas que nem todos os frames cobrem.
 
-Os masters por mediana usam um arquivo mapeado em disco no rascunho do job, então também não estouram a memória.
+Os masters por mediana e o cubo alinhado usam arquivos mapeados em disco no rascunho do job (apagados no fim).
 """
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -206,90 +208,95 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
     ref_med = _channel_medians(ref_rgb, ref_valid)
 
     n = len(inp.lights)
-    count = np.zeros(shape, dtype=np.uint16)
-    mean = np.zeros(shape, dtype=np.float32)
-    m2 = np.zeros(shape, dtype=np.float32)
-    transforms: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    frame_bytes = int(np.prod(shape)) * 2
+    need = frame_bytes * n + 512 * 1024 * 1024
+    free = shutil.disk_usage(work).free
+    if free < need:
+        raise StackError(f"Pouco espaço em disco para empilhar {n} frames (precisa de ~{need / 1e9:.1f} GB livres no volume, há {free / 1e9:.1f} GB).")
+    # Frames alinhados num arquivo em disco (float16: ~0,05% de precisão relativa, bem abaixo do ruído de um frame).
+    # Fora da área coberta pelo frame: NaN, que a integração ignora.
+    cube = np.lib.format.open_memmap(work / "aligned.npy", mode="w+", dtype=np.float16, shape=(n, *shape))
+    used: list[str] = []
     dropped: list[dict] = []
 
-    def accumulate(img: np.ndarray, valid: np.ndarray) -> None:
-        v = np.broadcast_to(valid[..., None], shape)
-        count[v] += 1
-        c = count.astype(np.float32)
-        delta = np.where(v, img - mean, 0.0)
-        mean[...] += np.where(v, delta / np.maximum(c, 1.0), 0.0)
-        m2[...] += np.where(v, delta * (img - mean), 0.0)
-
-    # Passada 1: alinha, iguala o fundo, acumula média e variância.
     for i, (fid, path) in enumerate(inp.lights):
-        progress(f"Alinhando e somando ({i + 1}/{n})", 0.1 + 0.5 * i / n)
+        progress(f"Alinhando ({i + 1}/{n})", 0.1 + 0.55 * i / n)
         if i == 0:
-            img, valid, matrix = ref_rgb, ref_valid, np.array([[1, 0, 0], [0, 1, 0]], np.float64)
+            img, valid = ref_rgb, ref_valid
         else:
             try:
                 rgb, _ = prepared(path)
                 if rgb.shape != shape:
                     raise StackError("tamanho diferente da referência")
-                matrix = find_transform(star_points(rgb), ref_pts)
-                img, valid = warp(rgb, matrix)
+                img, valid = warp(rgb, find_transform(star_points(rgb), ref_pts))
             except StackError as exc:
                 dropped.append({"id": fid, "reason": str(exc)})
                 continue
-        offset = ref_med - _channel_medians(img, valid)
-        img = img + offset
-        transforms[fid] = (matrix, offset)
-        accumulate(img, valid)
+        img = img + (ref_med - _channel_medians(img, valid))  # fundo igualado ao da referência
+        img[~valid] = np.nan
+        cube[len(used)] = img.astype(np.float16)
+        used.append(fid)
 
-    used = [fid for fid, _ in inp.lights if fid in transforms]
     if len(used) < 2:
         raise StackError("Menos de 2 frames puderam ser alinhados: confira se são do mesmo alvo e têm estrelas nítidas.")
-
-    std = np.sqrt(m2 / np.maximum(count.astype(np.float32) - 1.0, 1.0))
-    del m2
-    result = mean
-    rejected_pct = 0.0
-    if inp.rejection and len(used) >= MIN_REJECTION_FRAMES:
-        lo, hi = mean - inp.sigma_low * std, mean + inp.sigma_high * std
-        total = np.zeros(shape, dtype=np.float32)
-        kept = np.zeros(shape, dtype=np.uint16)
-        for i, (fid, path) in enumerate(inp.lights):
-            if fid not in transforms:
-                continue
-            progress(f"Rejeitando satélites e ruído ({i + 1}/{n})", 0.6 + 0.35 * i / n)
-            matrix, offset = transforms[fid]
-            if fid == ref_id:
-                img, valid = ref_rgb, ref_valid
-            else:
-                rgb, _ = prepared(path)
-                img, valid = warp(rgb, matrix)
-            img = img + offset
-            ok = np.broadcast_to(valid[..., None], shape) & (img >= lo) & (img <= hi)
-            total[ok] += img[ok]
-            kept[ok] += 1
-        result = np.where(kept > 0, total / np.maximum(kept, 1), mean).astype(np.float32)
-        rejected_pct = float(1.0 - kept.sum() / max(1, int(count.sum()))) * 100
-        del total, kept, lo, hi
+    k = len(used)
+    reject = inp.rejection and k >= MIN_REJECTION_FRAMES
+    result = np.empty(shape, dtype=np.float32)
+    count = np.empty(shape[:2], dtype=np.uint16)
+    rejected = 0
+    total = 0
+    row_bytes = k * int(np.prod(shape[1:])) * 4
+    rows_per_chunk = max(1, int(256 * 1024 * 1024 // max(row_bytes, 1)))
+    for r0 in range(0, shape[0], rows_per_chunk):
+        progress("Integrando com rejeição" if reject else "Integrando", 0.65 + 0.3 * r0 / shape[0])
+        block = np.asarray(cube[:k, r0:r0 + rows_per_chunk], dtype=np.float32)
+        finite = np.isfinite(block)
+        count[r0:r0 + rows_per_chunk] = finite[..., 0].sum(axis=0)
+        if reject:
+            # Centro e escala robustos (mediana e MAD): o próprio satélite não "puxa" a média nem infla o desvio.
+            with np.errstate(all="ignore"):
+                med = np.nanmedian(block, axis=0)
+                sigma = 1.4826 * np.nanmedian(np.abs(block - med), axis=0)
+                sigma = np.maximum(sigma, 1e-6)
+                dev = (block - med) / sigma
+                keep = finite & (dev >= -inp.sigma_low) & (dev <= inp.sigma_high)
+            rejected += int(finite.sum() - keep.sum())
+            total += int(finite.sum())
+            block = np.where(keep, block, np.nan)
+        with np.errstate(all="ignore"):
+            out = np.nanmean(block, axis=0)
+        result[r0:r0 + rows_per_chunk] = np.nan_to_num(out, nan=0.0)
+        del block, finite
+    del cube
+    (work / "aligned.npy").unlink(missing_ok=True)
 
     progress("Cortando as bordas", 0.96)
-    coverage = count[..., 0] >= max(1, int(0.9 * len(used)))
+    coverage = count >= max(1, int(0.9 * k))
     rows = np.where(coverage.mean(axis=1) > 0.99)[0]
     cols = np.where(coverage.mean(axis=0) > 0.99)[0]
     if len(rows) > 10 and len(cols) > 10:
         result = result[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+        ref_crop = ref_rgb[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    else:
+        ref_crop = ref_rgb
     result = np.ascontiguousarray(np.clip(result, 0.0, None), dtype=np.float32)
-
-    noise_ref = float(np.median(np.abs(ref_rgb[::4, ::4] - np.median(ref_rgb[::4, ::4])))) or 1e-9
-    noise_stack = float(np.median(np.abs(result[::4, ::4] - np.median(result[::4, ::4])))) or 1e-9
     return {
         "image": result,
         "used": used,
         "dropped": dropped,
         "reference_id": ref_id,
-        "rejected_pct": round(rejected_pct, 3),
-        "masters": {k: True for k in masters},
-        "noise_gain": round(noise_ref / noise_stack, 2),
+        "rejected_pct": round(rejected / total * 100, 3) if total else 0.0,
+        "masters": {key: True for key in masters},
+        "noise_gain": round(pixel_noise(ref_crop) / max(pixel_noise(result), 1e-12), 2),
         "white_balance": ref_frame.meta.get("wb"),
     }
+
+
+def pixel_noise(img: np.ndarray) -> float:
+    """Ruído por pixel pela diferença entre vizinhos (MAD/√2): não confunde gradiente nem objeto com ruído."""
+    lum = img.mean(axis=2) if img.ndim == 3 else img
+    diff = (lum[:, 1:] - lum[:, :-1])[::2, ::2]
+    return float(1.4826 * np.median(np.abs(diff - np.median(diff))) / np.sqrt(2.0))
 
 
 def save_fits(img: np.ndarray, path: Path, header: dict) -> None:

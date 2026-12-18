@@ -64,3 +64,20 @@ Decisões de arquitetura e de licenciamento já tomadas. Cada entrada diz o que 
   - a busca é feita no nosso banco: o texto digitado nunca sai do servidor;
   - o fuso de coordenadas soltas (GPS) vem da cidade mais próxima.
 - **IMO:** usamos só os parâmetros das 14 chuvas anuais (radiante, ZHR, longitude solar do pico, velocidade), com crédito em cada evento e em `/creditos`. A data do pico é calculada por nós a cada ano pela longitude solar. Não há exportação em massa.
+
+## D-009 — Processamento de imagens: bibliotecas e escolhas técnicas (2026-12-18)
+- **Bibliotecas aprovadas**, só na imagem dos workers:
+  - astropy, sep, astroalign, rawpy (LibRaw, LGPL), scipy, scikit-image, opencv-python-headless, Pillow, tifffile e onnxruntime;
+  - PyWavelets (MIT), dependência do denoise por wavelet do scikit-image.
+  - A API continua leve.
+- **Componentes não comerciais**, só com `LICENSE_MODE=personal`:
+  - bm3d e bm4d;
+  - modelos de IA do GraXpert (CC BY-NC-SA 4.0).
+  - Os modelos não vêm no repositório nem na imagem: o dono os coloca em `models/`.
+  - O código que usa os modelos é nosso: o contrato de entrada e saída foi implementado a partir do código-fonte público, sem copiar o programa.
+- **Upload** em corpo bruto (streaming direto para o disco), sem multipart, para evitar uma dependência a mais e não segurar arquivos grandes na memória.
+- **Arquivos** servidos por link assinado de curta duração, preso ao dono, para que `<img>` e downloads funcionem sem expor o token de acesso.
+- **Integração:**
+  - os frames alinhados vão para um cubo float16 em disco e são integrados por blocos de linhas, o que limita a memória;
+  - a rejeição usa mediana e MAD, porque com poucos frames o sigma-clipping por média e desvio não consegue rejeitar o satélite;
+  - o ganho de ruído é medido pela diferença entre pixels vizinhos, que não se confunde com o gradiente do céu.

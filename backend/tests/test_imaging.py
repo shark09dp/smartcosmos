@@ -92,14 +92,35 @@ def test_empilhamento_alinha_rejeita_satelite_e_reduz_ruido(tmp_path):
     out = st.stack(st.StackInputs(lights=lights), work, lambda s, f: calls.append(f))
     img = out["image"]
     assert len(out["used"]) == 6 and not out["dropped"]
-    assert out["noise_gain"] > 1.6           # 6 frames: ruído cai ~2,4x no ideal
+    assert 1.8 < out["noise_gain"] < 3.0     # 6 frames: ruído cai ~2,4x no ideal
     assert calls and max(calls) <= 1.0
-    # O satélite (linha 150 do frame 2, deslocada pelo alinhamento) não sobrevive à rejeição sigma.
-    assert float(img.max(axis=1).max()) < 0.75
+    assert out["rejected_pct"] > 0.3
     # As estrelas continuam no lugar da referência (frame 0): medidas antes e depois batem.
     ref = metrics.measure_light(imgio.Frame(imgio.read_frame(lights[0][1]).data, "mono"))
     res = metrics.measure_light(imgio.Frame(img[..., 0], "mono"))
     assert res["hfr_px"] < ref["hfr_px"] * 1.3  # alinhamento bom: não borrou
+
+
+def test_rejeicao_tira_o_satelite(tmp_path):
+    """Frame 2 tem um rastro de satélite. Sem rejeição ele entra na média (~0,14 acima do fundo); com rejeição, some."""
+    lights, _ = _write_lights(tmp_path)
+    work = tmp_path / "w"
+    work.mkdir()
+    with_rej = st.stack(st.StackInputs(lights=lights), work, lambda s, f: None)["image"]
+    without = st.stack(st.StackInputs(lights=lights, rejection=False), work, lambda s, f: None)
+    assert without["rejected_pct"] == 0.0
+    h = min(with_rej.shape[0], without["image"].shape[0])
+    w = min(with_rej.shape[1], without["image"].shape[1])
+    diff = without["image"][:h, :w, 0] - with_rej[:h, :w, 0]
+    assert int((diff > 0.08).sum()) > 400   # o rastro inteiro (~2 px × 480 px) só existe sem rejeição
+
+
+def test_ruido_por_pixel_ignora_gradiente():
+    rng = np.random.default_rng(0)
+    flat = rng.normal(0.1, 0.01, (200, 300)).astype(np.float32)[..., None]
+    ramp = flat + np.linspace(0, 0.5, 300, dtype=np.float32)[None, :, None]
+    assert st.pixel_noise(flat) == pytest.approx(0.01, rel=0.1)
+    assert st.pixel_noise(ramp) == pytest.approx(0.01, rel=0.1)
 
 
 def test_empilhamento_com_frame_sem_estrelas_descarta_e_segue(tmp_path):

@@ -3,7 +3,7 @@
 /** Sessão planejada: plano salvo, gráfico da noite, checklist de campo (salva a cada clique), notas e a ficha para imprimir. */
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Printer, RefreshCw, Trash2 } from "lucide-react";
+import { Images, Printer, RefreshCw, Trash2 } from "lucide-react";
 import {
   Banner, Button, ButtonLink, Card, ErrorState, Field, PageHeader, Select, SkeletonCard, Textarea, useConfirm, useToast,
 } from "@/src/components/ui";
@@ -72,6 +72,18 @@ export default function SessaoPage({ params }: { params: Promise<{ id: string }>
 
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (loading || !s) return <SkeletonCard lines={6} />;
+  if (!s.plan.night || !s.plan.recommendation) {
+    return (
+      <>
+        <PageHeader back={{ label: "Sessões", href: "/planejador?tab=sessoes" }} title={s.title} subtitle={formatNightDate(s.night_date)} />
+        <Banner tone="info" title="Sessão sem plano da noite" action={<ButtonLink href={`/processar/${s.id}`} variant="primary" icon={Images}>Abrir no processamento</ButtonLink>}>
+          Esta sessão foi criada só para processar fotos, sem local. O plano, a ficha de campo e o checklist não se aplicam.
+        </Banner>
+      </>
+    );
+  }
+  const profile = s.plan.night;
+  const recommendation = s.plan.recommendation;
 
   const done = s.checklist.filter((i) => i.done).length;
   return (
@@ -84,6 +96,9 @@ export default function SessaoPage({ params }: { params: Promise<{ id: string }>
           <>
             <ButtonLink href={`/planejador/${s.id}/ficha`} variant="primary" icon={Printer}>
               Ficha de campo
+            </ButtonLink>
+            <ButtonLink href={`/processar/${s.id}`} icon={Images}>
+              Fotos da noite
             </ButtonLink>
             <Button variant="secondary" icon={RefreshCw} onClick={recalc} loading={busy === "recalc"} disabled={!s.location_id}>
               Recalcular
@@ -106,7 +121,7 @@ export default function SessaoPage({ params }: { params: Promise<{ id: string }>
           </Field>
           <p className="pb-2 text-xs text-ink-faint">Plano calculado em {formatDateTime(s.plan.computed_at)}</p>
         </div>
-        <NightOverview profile={s.plan.night} />
+        <NightOverview profile={profile} />
         <Card>
           <h3 className="mb-3 text-sm font-semibold text-ink">Altura no céu ao longo da noite</h3>
           {night.error ? (
@@ -118,8 +133,8 @@ export default function SessaoPage({ params }: { params: Promise<{ id: string }>
           )}
         </Card>
         <div className="grid gap-4 lg:grid-cols-2">
-          <RecommendationCard rec={s.plan.recommendation} rig={s.plan.rig} />
-          {s.location_id && <WeatherCard locationId={s.location_id} date={s.night_date} profile={s.plan.night} />}
+          <RecommendationCard rec={recommendation} rig={s.plan.rig} />
+          {s.location_id && <WeatherCard locationId={s.location_id} date={s.night_date} profile={profile} />}
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>

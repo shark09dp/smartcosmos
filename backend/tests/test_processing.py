@@ -65,6 +65,16 @@ async def test_upload_conta_cota_e_enfileira_analise(world, queued):
     assert usage["used"] == len(body) and usage["reserved"] == 0
 
 
+async def test_resumo_das_sessoes(world, queued):
+    s = await _session(world)
+    await _upload(world, s["id"], _fits(60))
+    await _upload(world, s["id"], _fits(value=0.01), name="d.fits", frame_type="dark")
+    rows = (await world.client.get("/processing/sessions", headers=world.ha)).json()
+    row = next(r for r in rows if r["id"] == s["id"])
+    assert row["counts"] == {"light": 1, "dark": 1, "flat": 0, "bias": 0} and row["has_plan"] is False
+    assert (await world.client.get("/processing/sessions", headers=world.hb)).json() == []
+
+
 async def test_upload_repetido_nao_duplica(world, queued):
     s = await _session(world)
     body = _fits(2)

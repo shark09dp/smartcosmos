@@ -1,5 +1,55 @@
 # Changelog técnico
 
+## [2026-12-18] Fases 3 e 4: frames, diagnóstico, empilhamento, Auto-Cosmos e Copiloto
+
+**Objetivo:** enviar os frames de uma sessão (RAW, FITS, TIFF, JPEG), ver o diagnóstico frame a frame, empilhar com calibração, tratar a imagem com antes/depois e pedir ao Copiloto de IA uma explicação em linguagem simples.
+
+**Arquivos:**
+- Infra:
+  - `backend/Dockerfile.worker` e `requirements-worker.txt`: imagem científica só para `worker-light` e `worker-heavy`. A API, o beat e o `worker-ai` continuam na imagem leve.
+  - `requirements-noncommercial.txt` (bm3d e bm4d): só entra com `LICENSE_MODE=personal`. O `license_gate` roda dentro do build.
+  - `docker-compose.yml`: `MODELS_DIR=/models` e a pasta `./models` montada só para leitura nos workers. O CI agora também constrói a imagem do worker.
+- Backend:
+  - Migration `0004_fase3_frames_e_jobs`: tabelas `astro_frames` e `processing_jobs`.
+  - `services/storage.py`: caminhos por usuário e links assinados (`/files/{token}`, JWT `typ=file`, 30 min).
+  - `services/frames/`: formatos e diagnóstico determinístico (nitidez, rastro, nuvem, fundo, exposições misturadas, darks e flats compatíveis).
+  - `services/imaging/` (só no worker):
+    - leitura (`io`, `exif`), métricas (`sep`) e stretch;
+    - empilhamento (`stack`): masters por mediana, calibração no CFA, debayer, alinhamento com astroalign, cubo float16 em disco e integração por blocos com rejeição mediana/MAD;
+    - tratamento (`process`): gradiente, neutralização, calibração de cor por estrelas, stretch, denoise, contraste e saturação, exportação JPG/PNG16/TIFF16/FITS;
+    - adaptador próprio do GraXpert (`graxpert`).
+  - `services/imaging_options.py` (presets), `services/jobs.py` (fila, progresso e cancelamento no Redis), `services/copilot.py` (fatos para a IA, sem local nem nomes de arquivo).
+  - `workers/processing_tasks.py`: `analyze_frame`, `run_stack`, `run_process`, `copilot_report` e a limpeza de rascunhos (beat, de hora em hora).
+  - `api/processing_routes.py` e `schemas/processing.py`.
+  - Sessão sem local (`location_id` opcional), só para processamento. Apagar a sessão apaga frames, jobs e arquivos, e devolve a cota.
+  - Testes: `tests/synthetic.py` (céu sintético), `test_imaging.py` e `test_processing.py`.
+- Frontend:
+  - `/processar` (lista de sessões) e `/processar/[id]` com as abas Frames, Diagnóstico, Empilhar, Tratar e Copiloto (`features/processing/`).
+  - `components/ui/media.tsx`: `Photo`, `BeforeAfter` (slider antes/depois), `Slider` e `Checkbox`. `Modal` ganhou o tamanho `lg`.
+  - Módulo `processar` no menu, com 4 guias de ajuda. O `check:help` aceita abas de rotas dinâmicas.
+  - O planejador aceita sessão sem local e leva às "Fotos da noite".
+
+**Regras:**
+- Processamento de imagem só nos workers; a API só grava o upload em streaming e enfileira.
+- Upload:
+  - a cota de armazenamento é reservada pelo `Content-Length` e confirmada com o tamanho real;
+  - o mesmo arquivo enviado de novo na sessão não duplica (sha256);
+  - limite `MAX_UPLOAD_MB` (400).
+- Empilhamento e tratamento passam pelo `QuotaService`: reserva no pedido, confirmação no fim, liberação se falhar ou for cancelado.
+- Frame, job e arquivo de outra pessoa respondem 404, inclusive pelo link assinado (teste).
+- GraXpert e bm3d só com `LICENSE_MODE=personal`. Em modo comercial ou sem modelo, o tratamento usa os métodos estatísticos e avisa no resultado.
+- Copiloto: a IA só reescreve o diagnóstico calculado. O prompt não leva GPS, nome do local, número de série nem nome de arquivo (teste). A resposta aparece marcada como gerada por IA.
+
+**Como validar:**
+1. `docker compose up -d --build`: 8 serviços `healthy`.
+2. Processar fotos › Nova sessão.
+3. Envie lights, darks e flats e veja as miniaturas e notas de cada frame.
+4. Na aba Diagnóstico, confira os avisos e os frames recusados.
+5. Na aba Empilhar, inicie o empilhamento e baixe o FITS.
+6. Na aba Tratar, escolha um preset, veja a prévia no slider antes/depois e exporte.
+7. Copiloto: exige uma rota de IA para a tarefa `copilot_report` em Admin › IA.
+8. Opcional: modelos do GraXpert em `models/graxpert/bge/<versão>/model.onnx` e `models/graxpert/denoise/<versão>/model.onnx`.
+
 ## [2026-12-18] Catálogo de equipamentos para todos os tipos, oculares, acessórios e smart telescopes
 
 **Objetivo:** cadastrar qualquer equipamento escolhendo no catálogo, inclusive os antigos e de entrada (ex.: Canon Rebel T3i), e registrar o que vai na maleta (oculares, Barlow, adaptadores, intervalômetro).

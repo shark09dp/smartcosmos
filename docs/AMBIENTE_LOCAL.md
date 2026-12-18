@@ -75,6 +75,12 @@ Workers fora do Docker: `celery -A src.workers.celery_app worker -Q light,heavy,
   - ou os botões em Admin › Sistema › Dados de referência.
 - **Previsão do tempo:** os termos da MET Norway pedem um contato no User-Agent. Ponha no `.env` da raiz, por exemplo `MET_USER_AGENT=SmartCosmos/0.2 seu-email@exemplo.com`, e rode `docker compose up -d backend`.
 
+### Processamento de fotos (Fases 3 e 4)
+- Os workers `light` e `heavy` usam uma imagem própria (`backend/Dockerfile.worker`), mais pesada; o primeiro `docker compose up -d --build` demora alguns minutos a mais.
+- Fora do Docker, instale também as bibliotecas do worker no venv: `.\venv\Scripts\python -m pip install -r requirements-dev.txt` (já inclui `requirements-worker.txt`). **Não** instale o `requirements-noncommercial.txt` no venv: o `license_gate --mode commercial` da Definition of Done falharia (de propósito).
+- **Modelos do GraXpert (opcional, uso pessoal):** copie os `model.onnx` da pasta de dados do GraXpert para `models/graxpert/bge/<versão>/model.onnx` (gradiente) e `models/graxpert/denoise/<versão>/model.onnx` (ruído), na raiz do projeto. A pasta `models/` não vai para o Git. Sem os modelos, as opções de IA caem no método automático e a tela avisa.
+- Os arquivos enviados ficam no volume `cosmos_storage`. Para apagar tudo de uma sessão, apague a sessão (a cota volta junto).
+
 ## 4. Testes (os mesmos do CI)
 - Backend: na pasta `backend`, rode `.\venv\Scripts\python -m pytest`. Os testes usam o banco do `.env` dentro de uma transação desfeita no fim e não deixam sujeira.
 - Frontend: veja a Definition of Done no [CLAUDE.md](../CLAUDE.md).
@@ -82,6 +88,8 @@ Workers fora do Docker: `celery -A src.workers.celery_app worker -Q light,heavy,
 ## 5. Problemas comuns
 | Sintoma | Causa e solução |
 |---|---|
+| Frame "Ilegível" | Formato que o LibRaw não lê (raro) ou arquivo corrompido na cópia do cartão. Envie de novo ou converta para DNG/FITS. |
+| Empilhamento falha com "Memória insuficiente" | O `worker-heavy` tem 6 GB. Empilhe menos frames por vez ou aumente o `mem_limit` no `docker-compose.yml`. |
 | `port is already allocated` | Outro container usa a porta. Rode `docker ps` e pare o outro projeto, ou troque a porta no `docker-compose.yml`. |
 | Backend reinicia sem parar | `.env` sem `SECRET_KEY` ou `FIELD_ENCRYPTION_KEYS`. Veja `docker compose logs backend`. |
 | Login funciona, mas a sessão some ao recarregar | O cookie de renovação só vale em `localhost`. Use http://localhost:3030, não o IP. |

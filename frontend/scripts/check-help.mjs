@@ -30,11 +30,17 @@ const routes = []; // { pattern: RegExp, path, file }
 const routeOf = (path) => routes.find((r) => r.pattern.test(path));
 
 // Abas conhecidas: `const TABS = ["a", "b"] as const` na página da rota.
-const tabsOf = (path) => {
-  const r = routeOf(path);
-  const m = r && read(r.file).match(/const TABS = \[([^\]]*)\] as const/);
+const tabsIn = (file) => {
+  const m = read(file).match(/const TABS = \[([^\]]*)\] as const/);
   return m ? [...m[1].matchAll(/"([a-z0-9-]+)"/g)].map((x) => x[1]) : [];
 };
+const tabsOf = (path) => {
+  const r = routeOf(path);
+  return r ? tabsIn(r.file) : [];
+};
+// Contexto da ajuda casa por prefixo (help/registry.ts): "/processar" + aba vale também em "/processar/[id]?tab=".
+const contextTabsOf = (route) =>
+  routes.filter((r) => r.path === route || r.path.startsWith(route === "/" ? "/" : `${route}/`)).flatMap((r) => tabsIn(r.file));
 
 function checkHref(where, href) {
   const [path, query] = href.split("#")[0].split("?");
@@ -81,7 +87,7 @@ for (const moduleKey of readdirSync(MODULES).filter((d) => existsSync(join(MODUL
       const [, route, tab] = m;
       allContexts.push({ route, tab, exact: /exact:\s*true/.test(m[0]) });
       if (!routes.some((r) => r.path === route || r.path.startsWith(route === "/" ? "/" : `${route}/`))) fail(`${where}: contexto com rota inexistente "${route}"`);
-      if (tab && !tabsOf(route).includes(tab)) fail(`${where}: contexto com aba inexistente "${route}?tab=${tab}"`);
+      if (tab && !contextTabsOf(route).includes(tab)) fail(`${where}: contexto com aba inexistente "${route}?tab=${tab}"`);
     }
     for (const m of part.matchAll(/href:\s*"([^"]+)"/g)) checkHref(where, m[1]);
   }

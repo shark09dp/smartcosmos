@@ -82,6 +82,36 @@ async def processing_options(user: CurrentUser, db: DB):
     }
 
 
+@router.get("/processing/sessions")
+async def processing_sessions(user: CurrentUser, db: DB):
+    """Sessões com o resumo do que já foi enviado e processado (lista da tela Processar)."""
+    from sqlalchemy import func
+
+    sessions = (await db.execute(select(ImagingSession).where(ImagingSession.user_id == user.id).order_by(ImagingSession.night_date.desc()))).scalars().all()
+    counts = (await db.execute(
+        select(AstroFrame.session_id, AstroFrame.frame_type, func.count(), func.coalesce(func.sum(AstroFrame.size_bytes), 0))
+        .where(AstroFrame.user_id == user.id).group_by(AstroFrame.session_id, AstroFrame.frame_type)
+    )).all()
+    by_session: dict = {}
+    for sid, ftype, n, size in counts:
+        entry = by_session.setdefault(sid, {"counts": {"light": 0, "dark": 0, "flat": 0, "bias": 0}, "size_bytes": 0})
+        entry["counts"][ftype] = n
+        entry["size_bytes"] += int(size)
+    stacks = (await db.execute(select(ProcessingJob).where(ProcessingJob.user_id == user.id, ProcessingJob.kind == "stack", ProcessingJob.status == "done")
+                               .order_by(ProcessingJob.created_at.desc()))).scalars().all()
+    last_stack: dict = {}
+    for j in stacks:
+        if j.session_id not in last_stack and (j.result.get("files") or {}).get("thumb"):
+            last_stack[j.session_id] = "/files/" + storage.sign(user.id, j.result["files"]["thumb"])
+    return [
+        {"id": s.id, "title": s.title, "night_date": s.night_date, "status": s.status, "has_plan": bool((s.plan or {}).get("night")),
+         "rig_name": ((s.plan or {}).get("rig") or {}).get("name"),
+         **by_session.get(s.id, {"counts": {"light": 0, "dark": 0, "flat": 0, "bias": 0}, "size_bytes": 0}),
+         "stack_thumb_url": last_stack.get(s.id)}
+        for s in sessions
+    ]
+
+
 # ---------------------------------------------------------------- frames
 
 def _frame_dict(f: AstroFrame) -> dict:
