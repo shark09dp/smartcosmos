@@ -6,8 +6,8 @@ const blocks: HelpBlock[] = [
     type: "steps",
     items: [
       { title: "Crie ou abra a sessão", text: "Use **Nova sessão** (só para processar) ou abra uma sessão que você planejou no Planejador.", href: "/processar" },
-      { title: "Escolha o tipo e envie", text: "Escolha **Lights** e arraste as fotos do céu. Depois troque para **Darks**, **Flats** e **Bias**, se tiver. Prefira o **RAW** da câmera (CR2, NEF, ARW, DNG): o JPG já vem processado e rende menos." },
-      { title: "Espere a análise", text: "Cada arquivo passa por \"Na fila\" e \"Analisando\" até ficar **Pronto**. A página atualiza sozinha. Arquivo repetido não é enviado duas vezes." },
+      { title: "Escolha o tipo e envie", text: "Escolha **Lights** e arraste as fotos do céu. Depois troque para **Darks**, **Flats**, **Flat-darks** e **Bias**, se tiver. Prefira o **RAW** da câmera (CR2, NEF, ARW, DNG): o JPG já vem processado e rende menos." },
+      { title: "Espere a análise", text: "Cada arquivo passa por \"Na fila\" e \"Analisando\" até ficar **Pronto**. A página atualiza sozinha. Arquivo repetido não é enviado duas vezes. Se a conexão cair ou você fechar a aba, o envio **continua de onde parou** quando você mandar o mesmo arquivo de novo (até 24 h)." },
       { title: "Confira as sugestões", text: "Frames ruins ganham borda vermelha e um aviso (desfocado, rastro, nuvem). Você pode **Usar**, **Descartar** ou deixar no **Automático**." },
     ],
   },
@@ -24,7 +24,7 @@ const blocks: HelpBlock[] = [
     ],
   },
   { type: "callout", kind: "tip", text: "Os arquivos de calibração mudam muito o resultado: **darks** tiram o ruído térmico e os pixels quentes; **flats** tiram a vinheta e as manchas de poeira; **bias** ajudam a calibrar os flats. O diagnóstico avisa quando falta algum." },
-  { type: "callout", kind: "info", text: "Os originais ficam guardados no seu armazenamento e contam na cota do plano. Excluir um arquivo devolve o espaço." },
+  { type: "callout", kind: "info", title: "Retenção dos originais", text: "Os originais contam na cota do plano. No plano gratuito, o RAW de uma sessão que **já tem empilhamento pronto** é apagado depois de 7 dias: a tela mostra a data e o botão **Baixar o original** antes disso. Miniaturas, medidas, empilhamentos e tratamentos continuam. Excluir um arquivo devolve o espaço na hora." },
 ];
 
 export default blocks;

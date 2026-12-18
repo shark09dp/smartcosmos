@@ -150,7 +150,12 @@ export default function PlanejadorPage() {
         ) : (
           <div className="space-y-4">
             {eventId && <Banner tone="info">Planejando a partir de um evento do calendário: a sessão salva fica ligada a ele.</Banner>}
-            <PlannerForm value={choice} onChange={setChoice} locations={data.locations} rigs={data.rigs} targets={data.targets} onSubmit={() => calculate()} loading={calculating} />
+            <PlannerForm value={choice} onChange={setChoice} locations={data.locations} rigs={data.rigs} targets={data.targets} onSubmit={() => calculate()} loading={calculating}
+              onTargetsChanged={(key) => {
+                reload();
+                if (key) setChoice((c) => ({ ...c, targetKey: key }));
+              }}
+            />
             {calcError && <Banner tone="danger">{calcError}</Banner>}
             {calculating && !plan ? (
               <SkeletonCard lines={6} />

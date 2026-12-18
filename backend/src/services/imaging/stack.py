@@ -1,15 +1,20 @@
 """Empilhamento (fila heavy): masters de calibração, calibração, debayer, alinhamento e integração com rejeição.
 
 Ordem, como nos programas clássicos (DSS, Siril):
-1. masters por mediana: bias, dark e flat (o flat menos o bias, normalizado por canal do Bayer);
-2. cada light: (light - dark ou bias) / flat, ainda no mosaico Bayer; depois debayer bilinear;
+1. masters por mediana: bias, dark, flat-dark e flat (o flat menos o flat-dark ou o bias, normalizado por canal do
+   Bayer). Em várias noites (sessões juntas), cada noite usa os próprios masters;
+2. cada light: (light - dark ou bias) / flat, ainda no mosaico Bayer; correção cosmética (pixel quente isolado vira a
+   média dos vizinhos da mesma cor); depois debayer: Malvar-He-Cutler (padrão) ou bilinear;
 3. alinhamento por triângulos de estrelas (astroalign) com o melhor frame como referência; transformação de
    similaridade (translação, rotação e escala) aplicada com OpenCV;
 4. integração: os frames alinhados (fundo igualado ao da referência) vão para um arquivo em disco (float16) e são
    integrados por blocos de linhas, então cabe em memória com qualquer número de frames. Com 5 ou mais frames, cada
    pixel fora de [mediana - k·σ, mediana + k·σ] (σ pelo MAD) é ignorado: tira satélite, avião e pixel quente sem que o
    próprio outlier "puxe" o centro ou infle o desvio, o que acontece com média e desvio padrão em poucos frames;
-5. corte das bordas que nem todos os frames cobrem.
+5. corte das bordas que nem todos os frames cobrem;
+6. drizzle 2x (opcional): cada pixel calibrado de cada frame (no Bayer, só no canal da própria cor: "Bayer drizzle")
+   é "pingado" numa grade 2x mais fina como uma gota quadrada de lado pixfrac, com peso pela área de sobreposição.
+   Os pixels rejeitados na integração normal ficam de fora; buraco sem gota recebe a integração normal ampliada.
 
 Os masters por mediana e o cubo alinhado usam arquivos mapeados em disco no rascunho do job (apagados no fim).
 """
@@ -33,14 +38,34 @@ class StackError(ValueError):
 
 
 @dataclass
+class CalibrationSet:
+    darks: list[Path] = field(default_factory=list)
+    flats: list[Path] = field(default_factory=list)
+    bias: list[Path] = field(default_factory=list)
+    flat_darks: list[Path] = field(default_factory=list)
+
+
+@dataclass
 class StackInputs:
     lights: list[tuple[str, Path]]           # (id, caminho), o primeiro é a referência
     darks: list[Path] = field(default_factory=list)
     flats: list[Path] = field(default_factory=list)
     bias: list[Path] = field(default_factory=list)
+    flat_darks: list[Path] = field(default_factory=list)
     sigma_low: float = 3.0
     sigma_high: float = 3.0
     rejection: bool = True
+    debayer: str = "mhc"                      # "mhc" (Malvar-He-Cutler) ou "bilinear"
+    cosmetic: bool = True
+    drizzle: int = 1                          # 1 ou 2
+    pixfrac: float = 0.7
+    extra_sets: list[CalibrationSet] = field(default_factory=list)   # calibração das outras noites (grupo 1, 2...)
+    light_group: dict[str, int] = field(default_factory=dict)        # id do light -> grupo (0 = esta sessão)
+
+    def calibration(self, group: int) -> CalibrationSet:
+        if group == 0:
+            return CalibrationSet(self.darks, self.flats, self.bias, self.flat_darks)
+        return self.extra_sets[group - 1]
 
 
 # ------------------------------------------------------------------ debayer
@@ -57,10 +82,45 @@ def cfa_masks(shape: tuple[int, int], pattern: str) -> dict[str, np.ndarray]:
     return masks
 
 
-def debayer(cfa: np.ndarray, pattern: str) -> np.ndarray:
-    """Interpolação bilinear por convolução: exata nas posições medidas, média dos vizinhos nas outras."""
+# Malvar, He & Cutler (2004): interpolação linear com correção pelo gradiente do canal medido no ponto. Exata em
+# cor uniforme e com bem menos cor falsa e serrilhado que a bilinear (~5 dB de PSNR em fotos de teste).
+_MHC_G = np.array([[0, 0, -1, 0, 0], [0, 0, 2, 0, 0], [-1, 2, 4, 2, -1], [0, 0, 2, 0, 0], [0, 0, -1, 0, 0]], np.float32) / 8
+_MHC_ROW = np.array([[0, 0, 0.5, 0, 0], [0, -1, 0, -1, 0], [-1, 4, 5, 4, -1], [0, -1, 0, -1, 0], [0, 0, 0.5, 0, 0]], np.float32) / 8
+_MHC_COL = _MHC_ROW.T.copy()
+_MHC_DIAG = np.array([[0, 0, -1.5, 0, 0], [0, 2, 0, 2, 0], [-1.5, 0, 6, 0, -1.5], [0, 2, 0, 2, 0], [0, 0, -1.5, 0, 0]], np.float32) / 8
+
+
+def _debayer_mhc(cfa: np.ndarray, pattern: str) -> np.ndarray:
     import cv2
 
+    h, w = cfa.shape
+    pos = {color: [] for color in "RGB"}
+    for (r, c), color in zip([(0, 0), (0, 1), (1, 0), (1, 1)], pattern):
+        pos[color].append((r, c))
+    (rr, rc), (br, bc) = pos["R"][0], pos["B"][0]
+    conv = {name: cv2.filter2D(cfa, -1, k, borderType=cv2.BORDER_REFLECT_101)
+            for name, k in (("g", _MHC_G), ("row", _MHC_ROW), ("col", _MHC_COL), ("diag", _MHC_DIAG))}
+    out = np.empty((h, w, 3), np.float32)
+    out[..., 1] = conv["g"]
+    for r, c in pos["G"]:
+        out[r::2, c::2, 1] = cfa[r::2, c::2]
+        g_in_r_row = r == rr
+        # No verde da linha do vermelho, o vermelho está na horizontal ("row") e o azul na vertical ("col").
+        out[r::2, c::2, 0] = conv["row" if g_in_r_row else "col"][r::2, c::2]
+        out[r::2, c::2, 2] = conv["col" if g_in_r_row else "row"][r::2, c::2]
+    out[rr::2, rc::2, 0] = cfa[rr::2, rc::2]
+    out[rr::2, rc::2, 2] = conv["diag"][rr::2, rc::2]
+    out[br::2, bc::2, 2] = cfa[br::2, bc::2]
+    out[br::2, bc::2, 0] = conv["diag"][br::2, bc::2]
+    return np.clip(out, 0, None)
+
+
+def debayer(cfa: np.ndarray, pattern: str, method: str = "bilinear") -> np.ndarray:
+    """"mhc": Malvar-He-Cutler (padrão). "bilinear": convolução, exata nas posições medidas e média dos vizinhos."""
+    import cv2
+
+    if method == "mhc":
+        return _debayer_mhc(np.ascontiguousarray(cfa, dtype=np.float32), pattern)
     masks = cfa_masks(cfa.shape, pattern)
     out = np.empty((*cfa.shape, 3), dtype=np.float32)
     for i, color in enumerate("RGB"):
@@ -69,10 +129,10 @@ def debayer(cfa: np.ndarray, pattern: str) -> np.ndarray:
     return out
 
 
-def to_rgb(frame: Frame) -> np.ndarray:
+def to_rgb(frame: Frame, method: str = "bilinear") -> np.ndarray:
     """(H, W, C): C = 3 (cor) ou 1 (mono)."""
     if frame.kind == "cfa":
-        return debayer(frame.data, frame.pattern)
+        return debayer(frame.data, frame.pattern, method)
     if frame.kind == "mono":
         return frame.data[..., None]
     return frame.data
@@ -99,17 +159,57 @@ def _median_combine(paths: list[Path], work: Path, name: str, prep: Callable[[np
     return out, first
 
 
-LABELS = {"bias": "bias", "dark": "darks", "flat": "flats"}
+LABELS = {"bias": "bias", "dark": "darks", "flat": "flats", "flat_dark": "flat-darks"}
 
 
-def build_masters(inp: StackInputs, work: Path) -> dict:
+def cosmetic(frame: Frame, k: float = 8.0, ratio: float = 0.15) -> tuple[Frame, int]:
+    """Pixel quente isolado: muito acima do fundo local E nenhum vizinho (de qualquer cor) acompanha. Estrela, mesmo
+    pequena, acende os vizinhos; pixel quente não. Troca pela média dos vizinhos da mesma cor (distância 2 no Bayer)."""
+    import cv2
+
+    d = frame.data
+    planes = [d] if d.ndim == 2 else [d[..., i] for i in range(d.shape[2])]
+    step = 2 if frame.kind == "cfa" else 1
+    fixed = 0
+    out_planes = []
+    for p in planes:
+        p = np.ascontiguousarray(p, dtype=np.float32)
+        bg = cv2.medianBlur(p, 5)
+        resid = p - bg
+        sigma = 1.4826 * float(np.median(np.abs(resid[::4, ::4]))) or 1e-6
+        ring = np.ones((3, 3), np.uint8)
+        ring[1, 1] = 0
+        nmax = cv2.dilate(p, ring)
+        hot = (resid > k * sigma) & ((nmax - bg) < ratio * resid)
+        ys, xs = np.nonzero(hot)
+        if len(ys):
+            h, w = p.shape
+            acc = np.zeros(len(ys), np.float32)
+            cnt = np.zeros(len(ys), np.float32)
+            for dy, dx in ((-step, 0), (step, 0), (0, -step), (0, step)):
+                yy, xx = ys + dy, xs + dx
+                ok = (yy >= 0) & (yy < h) & (xx >= 0) & (xx < w)
+                acc[ok] += p[yy[ok], xx[ok]]
+                cnt[ok] += 1
+            p = p.copy()
+            p[ys, xs] = acc / np.maximum(cnt, 1)
+            fixed += len(ys)
+        out_planes.append(p)
+    data = out_planes[0] if d.ndim == 2 else np.stack(out_planes, axis=2)
+    return Frame(data, frame.kind, frame.pattern, frame.linear, frame.meta), fixed
+
+
+def build_masters(inp: StackInputs | CalibrationSet, work: Path) -> dict:
     masters: dict = {}
+    work.mkdir(parents=True, exist_ok=True)
     if inp.bias:
         masters["bias"], _ = _median_combine(inp.bias, work, "bias")
     if inp.darks:
         masters["dark"], _ = _median_combine(inp.darks, work, "dark")
+    if getattr(inp, "flat_darks", None):
+        masters["flat_dark"], _ = _median_combine(inp.flat_darks, work, "flat_dark")
     if inp.flats:
-        offset = masters.get("bias")
+        offset = masters.get("flat_dark", masters.get("bias"))
         flat, f0 = _median_combine(inp.flats, work, "flat", (lambda d: d - offset) if offset is not None else None)
         if f0.kind == "cfa":
             # Cada posição do Bayer (R, G1, G2, B) normalizada pela própria mediana: o flat não muda a cor.
@@ -187,19 +287,31 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
     """Empilha e devolve {"image": (H, W, C) float32, "used": [...], "dropped": [...], ...}."""
     if len(inp.lights) < 2:
         raise StackError("São precisos pelo menos 2 lights aceitos para empilhar.")
+    if inp.drizzle not in (1, 2):
+        raise StackError("Drizzle só em 1x ou 2x.")
+    groups = sorted({inp.light_group.get(fid, 0) for fid, _ in inp.lights})
     progress("Montando os masters de calibração", 0.02)
-    masters = build_masters(inp, work)
+    masters_by_group = {g: build_masters(inp.calibration(g), work / f"g{g}") for g in groups}
+    cosmetic_fixed = 0
 
-    def prepared(path: Path) -> tuple[np.ndarray, Frame]:
-        f = calibrate(read_frame(path), masters)
-        rgb = to_rgb(f)
+    def calibrated(fid: str, path: Path) -> Frame:
+        nonlocal cosmetic_fixed
+        f = calibrate(read_frame(path), masters_by_group[inp.light_group.get(fid, 0)])
+        if inp.cosmetic:
+            f, n_fixed = cosmetic(f)
+            cosmetic_fixed += n_fixed
+        return f
+
+    def as_rgb(f: Frame) -> np.ndarray:
+        rgb = to_rgb(f, inp.debayer)
         wb = f.meta.get("wb")
         if wb and f.kind == "cfa":
             rgb *= np.asarray(wb, dtype=np.float32)
-        return rgb, f
+        return rgb
 
     ref_id, ref_path = inp.lights[0]
-    ref_rgb, ref_frame = prepared(ref_path)
+    ref_frame = calibrated(ref_id, ref_path)
+    ref_rgb = as_rgb(ref_frame)
     ref_pts = star_points(ref_rgb)
     if len(ref_pts) < 3:
         raise StackError("A referência (melhor frame) não tem estrelas suficientes para alinhar.")
@@ -208,47 +320,65 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
     ref_med = _channel_medians(ref_rgb, ref_valid)
 
     n = len(inp.lights)
+    drizzle = inp.drizzle == 2
     frame_bytes = int(np.prod(shape)) * 2
-    need = frame_bytes * n + 512 * 1024 * 1024
+    need = frame_bytes * n * (2 if drizzle else 1) + 512 * 1024 * 1024
     free = shutil.disk_usage(work).free
     if free < need:
         raise StackError(f"Pouco espaço em disco para empilhar {n} frames (precisa de ~{need / 1e9:.1f} GB livres no volume, há {free / 1e9:.1f} GB).")
     # Frames alinhados num arquivo em disco (float16: ~0,05% de precisão relativa, bem abaixo do ruído de um frame).
     # Fora da área coberta pelo frame: NaN, que a integração ignora.
     cube = np.lib.format.open_memmap(work / "aligned.npy", mode="w+", dtype=np.float16, shape=(n, *shape))
+    raw_cube = None
+    if drizzle:  # frames calibrados (ainda no Bayer) para a segunda passada
+        raw_cube = np.lib.format.open_memmap(work / "calibrated.npy", mode="w+", dtype=np.float16, shape=(n, *ref_frame.data.shape))
     used: list[str] = []
     dropped: list[dict] = []
+    matrices: list[np.ndarray] = []
+    offsets: list[np.ndarray] = []
+    wb_used = ref_frame.meta.get("wb")
 
     for i, (fid, path) in enumerate(inp.lights):
-        progress(f"Alinhando ({i + 1}/{n})", 0.1 + 0.55 * i / n)
+        progress(f"Alinhando ({i + 1}/{n})", 0.1 + (0.45 if drizzle else 0.55) * i / n)
         if i == 0:
-            img, valid = ref_rgb, ref_valid
+            frame, img, valid, matrix = ref_frame, ref_rgb, ref_valid, np.array([[1.0, 0, 0], [0, 1.0, 0]])
         else:
             try:
-                rgb, _ = prepared(path)
+                frame = calibrated(fid, path)
+                rgb = as_rgb(frame)
                 if rgb.shape != shape:
                     raise StackError("tamanho diferente da referência")
-                img, valid = warp(rgb, find_transform(star_points(rgb), ref_pts))
+                matrix = find_transform(star_points(rgb), ref_pts)
+                img, valid = warp(rgb, matrix)
             except StackError as exc:
                 dropped.append({"id": fid, "reason": str(exc)})
                 continue
-        img = img + (ref_med - _channel_medians(img, valid))  # fundo igualado ao da referência
+        offset = ref_med - _channel_medians(img, valid)
+        img = img + offset  # fundo igualado ao da referência
         img[~valid] = np.nan
-        cube[len(used)] = img.astype(np.float16)
+        k_i = len(used)
+        cube[k_i] = img.astype(np.float16)
+        if raw_cube is not None:
+            raw_cube[k_i] = frame.data.astype(np.float16)
         used.append(fid)
+        matrices.append(matrix)
+        offsets.append(offset)
 
     if len(used) < 2:
         raise StackError("Menos de 2 frames puderam ser alinhados: confira se são do mesmo alvo e têm estrelas nítidas.")
     k = len(used)
     reject = inp.rejection and k >= MIN_REJECTION_FRAMES
+    rej_mask = np.lib.format.open_memmap(work / "rejected.npy", mode="w+", dtype=np.bool_, shape=(k, *shape[:2])) if drizzle else None
     result = np.empty(shape, dtype=np.float32)
     count = np.empty(shape[:2], dtype=np.uint16)
     rejected = 0
     total = 0
     row_bytes = k * int(np.prod(shape[1:])) * 4
     rows_per_chunk = max(1, int(256 * 1024 * 1024 // max(row_bytes, 1)))
+    span = 0.2 if drizzle else 0.3
+    base = 0.55 if drizzle else 0.65
     for r0 in range(0, shape[0], rows_per_chunk):
-        progress("Integrando com rejeição" if reject else "Integrando", 0.65 + 0.3 * r0 / shape[0])
+        progress("Integrando com rejeição" if reject else "Integrando", base + span * r0 / shape[0])
         block = np.asarray(cube[:k, r0:r0 + rows_per_chunk], dtype=np.float32)
         finite = np.isfinite(block)
         count[r0:r0 + rows_per_chunk] = finite[..., 0].sum(axis=0)
@@ -262,6 +392,8 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
                 keep = finite & (dev >= -inp.sigma_low) & (dev <= inp.sigma_high)
             rejected += int(finite.sum() - keep.sum())
             total += int(finite.sum())
+            if rej_mask is not None:
+                rej_mask[:, r0:r0 + rows_per_chunk] = (finite & ~keep).any(axis=-1)
             block = np.where(keep, block, np.nan)
         with np.errstate(all="ignore"):
             out = np.nanmean(block, axis=0)
@@ -270,26 +402,108 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
     del cube
     (work / "aligned.npy").unlink(missing_ok=True)
 
-    progress("Cortando as bordas", 0.96)
+    progress("Cortando as bordas", 0.8 if drizzle else 0.96)
     coverage = count >= max(1, int(0.9 * k))
     rows = np.where(coverage.mean(axis=1) > 0.99)[0]
     cols = np.where(coverage.mean(axis=0) > 0.99)[0]
-    if len(rows) > 10 and len(cols) > 10:
-        result = result[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-        ref_crop = ref_rgb[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    else:
-        ref_crop = ref_rgb
-    result = np.ascontiguousarray(np.clip(result, 0.0, None), dtype=np.float32)
+    box = (rows[0], rows[-1] + 1, cols[0], cols[-1] + 1) if len(rows) > 10 and len(cols) > 10 else (0, shape[0], 0, shape[1])
+    ref_crop = ref_rgb[box[0]:box[1], box[2]:box[3]]
+    normal = np.ascontiguousarray(np.clip(result[box[0]:box[1], box[2]:box[3]], 0.0, None), dtype=np.float32)
+    noise_gain = round(pixel_noise(ref_crop) / max(pixel_noise(normal), 1e-12), 2)
+
+    final = normal
+    drizzle_info = None
+    if drizzle:
+        progress("Drizzle 2x", 0.82)
+        driz, holes = drizzle_integrate(raw_cube, ref_frame, matrices, offsets, rej_mask, result, inp.pixfrac,
+                                        lambda f: progress("Drizzle 2x", 0.82 + 0.15 * f), wb_used)
+        del raw_cube, rej_mask
+        final = np.ascontiguousarray(np.clip(driz[2 * box[0]:2 * box[1], 2 * box[2]:2 * box[3]], 0.0, None), dtype=np.float32)
+        drizzle_info = {"scale": 2, "pixfrac": inp.pixfrac, "holes_pct": round(holes * 100, 3)}
+    for name in ("calibrated.npy", "rejected.npy"):
+        (work / name).unlink(missing_ok=True)
+
     return {
-        "image": result,
+        "image": final,
         "used": used,
         "dropped": dropped,
         "reference_id": ref_id,
         "rejected_pct": round(rejected / total * 100, 3) if total else 0.0,
-        "masters": {key: True for key in masters},
-        "noise_gain": round(pixel_noise(ref_crop) / max(pixel_noise(result), 1e-12), 2),
+        "masters": {key: True for m in masters_by_group.values() for key in m},
+        "noise_gain": noise_gain,
         "white_balance": ref_frame.meta.get("wb"),
+        "debayer": inp.debayer if ref_frame.kind == "cfa" else None,
+        "cosmetic_fixed": cosmetic_fixed if inp.cosmetic else None,
+        "drizzle": drizzle_info,
+        "nights": len(groups),
     }
+
+
+def drizzle_integrate(raw_cube, ref_frame: Frame, matrices: list[np.ndarray], offsets: list[np.ndarray], rej_mask,
+                      fallback: np.ndarray, pixfrac: float, progress: Callable[[float], None], wb=None, scale: int = 2) -> tuple[np.ndarray, float]:
+    """Drizzle (Fruchter & Hook 2002) com gota quadrada alinhada aos eixos e peso pela área de sobreposição.
+
+    No Bayer, cada pixel só alimenta o próprio canal. Canal por canal para caber na memória (acumulador e peso de um
+    canal na grade 2x). Devolve a imagem 2x e a fração de pixels sem nenhuma gota (preenchidos com `fallback` ampliado).
+    """
+    import cv2
+
+    h, w = raw_cube.shape[1:3]
+    n_ch = fallback.shape[2]
+    H, W = h * scale, w * scale
+    drop = pixfrac * scale  # lado da gota em pixels de saída
+    out = np.empty((H, W, n_ch), np.float32)
+    yy, xx = np.mgrid[0:h, 0:w]
+    xx = xx.astype(np.float32).ravel()
+    yy = yy.astype(np.float32).ravel()
+    cfa = ref_frame.kind == "cfa"
+    masks = cfa_masks((h, w), ref_frame.pattern) if cfa else None
+    holes_total = 0
+    for ch in range(n_ch):
+        acc = np.zeros(H * W, np.float32)
+        wsum = np.zeros(H * W, np.float32)
+        if cfa:
+            sel = masks["RGB"[ch]].ravel() > 0
+        else:
+            sel = np.ones(h * w, bool)
+        sx, sy = xx[sel], yy[sel]
+        for i, m in enumerate(matrices):
+            progress((ch * len(matrices) + i) / (n_ch * len(matrices)))
+            data = np.asarray(raw_cube[i], dtype=np.float32)
+            plane = data if data.ndim == 2 else data[..., ch]
+            vals = plane.ravel()[sel]
+            if cfa and wb:
+                vals = vals * float(wb[ch])
+            vals = vals + float(offsets[i][ch])
+            # Posição alinhada (na grade da referência) e rejeição da integração normal nesse ponto.
+            ax = m[0, 0] * sx + m[0, 1] * sy + m[0, 2]
+            ay = m[1, 0] * sx + m[1, 1] * sy + m[1, 2]
+            ix, iy = np.rint(ax).astype(np.int64), np.rint(ay).astype(np.int64)
+            ok = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h) & np.isfinite(vals)
+            if rej_mask is not None:
+                ok[ok] &= ~np.asarray(rej_mask[i])[iy[ok], ix[ok]]
+            X = (ax[ok] + 0.5) * scale - 0.5
+            Y = (ay[ok] + 0.5) * scale - 0.5
+            v = vals[ok]
+            cx, cy = np.rint(X).astype(np.int64), np.rint(Y).astype(np.int64)
+            for oy in (-1, 0, 1):
+                py = cy + oy
+                over_y = np.clip(np.minimum(Y + drop / 2, py + 0.5) - np.maximum(Y - drop / 2, py - 0.5), 0, None)
+                for ox in (-1, 0, 1):
+                    px = cx + ox
+                    over_x = np.clip(np.minimum(X + drop / 2, px + 0.5) - np.maximum(X - drop / 2, px - 0.5), 0, None)
+                    wgt = over_x * over_y
+                    good = (wgt > 0) & (px >= 0) & (px < W) & (py >= 0) & (py < H)
+                    idx = py[good] * W + px[good]
+                    np.add.at(acc, idx, (v[good] * wgt[good]).astype(np.float32))
+                    np.add.at(wsum, idx, wgt[good].astype(np.float32))
+        up = cv2.resize(fallback[..., ch], (W, H), interpolation=cv2.INTER_CUBIC).ravel()
+        has = wsum > 1e-6
+        holes_total += int((~has).sum())
+        plane_out = np.where(has, acc / np.maximum(wsum, 1e-12), up)
+        out[..., ch] = plane_out.reshape(H, W).astype(np.float32)
+        del acc, wsum
+    return out, holes_total / (H * W * n_ch)
 
 
 def pixel_noise(img: np.ndarray) -> float:

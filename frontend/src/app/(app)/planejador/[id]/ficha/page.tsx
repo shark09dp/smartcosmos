@@ -4,13 +4,13 @@
  * Ficha de campo: uma folha A4 objetiva para levar sem internet (Imprimir ou "Salvar como PDF" do navegador).
  * Papel branco e tinta econômica vêm do @media print do globals.css; menu e botões somem na impressão.
  */
-import { use } from "react";
-import { Printer } from "lucide-react";
-import { Button, ErrorState, PageHeader, SkeletonCard } from "@/src/components/ui";
+import { use, useState } from "react";
+import { FileDown, Printer } from "lucide-react";
+import { Button, ErrorState, PageHeader, SkeletonCard, useToast } from "@/src/components/ui";
 import { NightChart } from "@/src/features/sky/NightChart";
 import { MODE, RATING } from "@/src/features/sky/labels";
 import { useLoad } from "@/src/hooks/useLoad";
-import { api } from "@/src/services/http";
+import { api, downloadFile } from "@/src/services/http";
 import type { ImagingSession, NightProfile } from "@/src/services/types";
 import { formatNightDate, formatNumber, hours, localTime } from "@/src/utils/format";
 
@@ -27,6 +27,8 @@ function Box({ title, children }: { title: string; children: React.ReactNode }) 
 
 export default function FichaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const toast = useToast();
+  const [pdfBusy, setPdfBusy] = useState(false);
   const { data, error, loading, reload } = useLoad(async () => {
     const [session, night] = await Promise.all([api<ImagingSession>(`/sessions/${id}`), api<NightProfile>(`/sessions/${id}/night`)]);
     return { session, night };
@@ -57,8 +59,31 @@ export default function FichaPage({ params }: { params: Promise<{ id: string }> 
         <PageHeader
           back={{ label: "Voltar à sessão", href: `/planejador/${s.id}` }}
           title="Ficha de campo"
-          subtitle={`Confira e imprima. Para PDF, escolha "Salvar como PDF" na janela de impressão.`}
-          actions={<Button icon={Printer} onClick={() => window.print()}>Imprimir</Button>}
+          subtitle="Confira e imprima, ou baixe o PDF pronto (A4) para levar no celular."
+          actions={
+            <>
+              <Button
+                variant="secondary"
+                icon={FileDown}
+                loading={pdfBusy}
+                onClick={async () => {
+                  setPdfBusy(true);
+                  try {
+                    await downloadFile(`/sessions/${s.id}/field-sheet.pdf`, `ficha-${s.night_date}.pdf`);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Não foi possível gerar o PDF.");
+                  } finally {
+                    setPdfBusy(false);
+                  }
+                }}
+              >
+                Baixar PDF
+              </Button>
+              <Button icon={Printer} onClick={() => window.print()}>
+                Imprimir
+              </Button>
+            </>
+          }
         />
       </div>
 

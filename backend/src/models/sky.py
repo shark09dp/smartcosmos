@@ -2,7 +2,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, SmallInteger, String, Text, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, SmallInteger, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -79,9 +79,50 @@ class ImagingSession(UUIDPk, Timestamps, Base):
     location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("locations.id", ondelete="SET NULL"))
     rig_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("equipment_rigs.id", ondelete="SET NULL"))
     event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("astro_events.id", ondelete="SET NULL"))
-    target_key: Mapped[str | None] = mapped_column(String(40))
+    target_key: Mapped[str | None] = mapped_column(String(60))  # catálogo, "moon", "planet:x" ou "custom:<uuid>"
     checklist: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
     # Retrato do plano no momento do cálculo (local, kit, resumo da noite, configurações): a ficha continua legível
     # mesmo se o local ou o kit forem apagados depois.
     plan: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+
+class CustomTarget(UUIDPk, Timestamps, Base):
+    """Alvo digitado pelo usuário (RA/Dec). Entra no planejador e no plate solving com a chave "custom:<id>"."""
+
+    __tablename__ = "custom_targets"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), default="other", nullable=False)
+    ra_hours: Mapped[float] = mapped_column(Float, nullable=False)
+    dec_deg: Mapped[float] = mapped_column(Float, nullable=False)
+    size_arcmin: Mapped[float | None] = mapped_column(Float)
+    magnitude: Mapped[float | None] = mapped_column(Float)
+    notes: Mapped[str | None] = mapped_column(String(500))
+
+
+class EventAlert(UUIDPk, Timestamps, Base):
+    """Lembrete de um evento do calendário: o beat cria a notificação `remind_hours_before` horas antes do pico."""
+
+    __tablename__ = "event_alerts"
+    __table_args__ = (UniqueConstraint("user_id", "event_id", name="uq_event_alerts_user_event"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("astro_events.id", ondelete="CASCADE"), nullable=False)
+    remind_hours_before: Mapped[int] = mapped_column(SmallInteger, default=24, nullable=False)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Notification(UUIDPk, Base):
+    """Aviso dentro do app (sino do topo). Sem e-mail por enquanto (não há SMTP)."""
+
+    __tablename__ = "notifications"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    body: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    link: Mapped[str | None] = mapped_column(String(300))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

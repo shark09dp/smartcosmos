@@ -234,6 +234,80 @@ def solar_eclipse_events(year: int) -> list[dict]:
     return out
 
 
+AU_KM = 149_597_870.7
+
+
+def _latlon(pos_km: np.ndarray, t) -> tuple[float, float]:
+    lat, lon = wgs84.latlon_of(Geocentric(pos_km / AU_KM, t=t))
+    return round(float(lat.degrees), 3), round(float(lon.degrees), 3)
+
+
+def solar_eclipse_path(peak: datetime, step_min: float = 1.0) -> dict:
+    """Faixa da sombra (umbra/antumbra) na superfície, minuto a minuto, em torno do pico.
+
+    Linha central: onde o eixo Sol-Lua fura a Terra. Limites norte e sul: retas paralelas ao eixo, deslocadas pelo
+    raio da sombra na superfície, na direção perpendicular ao movimento da sombra. Aproximação esférica (sem o
+    achatamento da Terra nem o relevo): erro de alguns km a dezenas de km nas bordas, bom para mapa e para saber se
+    a faixa passa perto, não para escolher a rua. Eclipse parcial não tem faixa (o eixo não toca a Terra).
+    """
+    ts, eph = E.ts(), E.eph()
+    earth, sun, moon = eph["earth"], eph["sun"], eph["moon"]
+    t_peak = ts.from_datetime(peak)
+    minutes = np.arange(-240, 240 + step_min, step_min)
+    t = ts.tt_jd(t_peak.tt + minutes / 1440)
+    e = earth.at(t)
+    S, M = e.observe(sun).position.km, e.observe(moon).position.km
+    D = M - S
+    L = np.linalg.norm(D, axis=0)
+    d = D / L
+    md = (M * d).sum(axis=0)
+    closest = M - md * d
+    fu = np.arcsin((R_SUN - R_MOON) / L)
+    # Direção do movimento da sombra no plano fundamental (derivada do ponto mais próximo) e a normal a ela.
+    vel = np.gradient(closest, axis=1)
+    vel -= (vel * d).sum(axis=0) * d
+    vel /= np.maximum(np.linalg.norm(vel, axis=0), 1e-9)
+    normal = np.cross(d.T, vel.T).T  # aponta para um dos lados da faixa
+    central, north, south, widths = [], [], [], []
+    for k in range(len(minutes)):
+        mm = M[:, k]
+        disc = md[k] ** 2 - (mm @ mm) + R_EARTH ** 2
+        if disc <= 0:
+            continue
+        s_hit = -md[k] - np.sqrt(disc)  # primeira intersecção, do lado voltado para a Lua
+        radius = abs(R_MOON - s_hit * np.tan(fu[k]))  # raio da umbra (ou antumbra) na distância da superfície
+        lat, lon = _latlon(mm + s_hit * d[:, k], t[k])
+        when = _dt(t[k]).isoformat()
+        central.append([lat, lon, when])
+        sides = []
+        for sign in (1, -1):
+            base = mm + sign * radius * normal[:, k]
+            bd = base @ d[:, k]
+            disc2 = bd ** 2 - (base @ base) + R_EARTH ** 2
+            if disc2 <= 0:
+                sides.append(None)
+                continue
+            sides.append(_latlon(base + (-bd - np.sqrt(disc2)) * d[:, k], t[k]))
+        # Rotula pelo lado de maior latitude média.
+        a, b = sides
+        if a is not None and b is not None and a[0] < b[0]:
+            a, b = b, a
+        if a is not None:
+            north.append(list(a))
+        if b is not None:
+            south.append(list(b))
+        # Largura na superfície: o raio projetado cresce com a inclinação do eixo em relação ao chão.
+        hit = mm + s_hit * d[:, k]
+        cos_z = abs(float(hit @ d[:, k]) / R_EARTH)
+        widths.append((float(np.linalg.norm(closest[:, k])), 2 * radius / max(cos_z, 0.05)))
+    return {
+        "central": central, "north": north, "south": south,
+        # Largura no ponto de máximo (eixo mais perto do centro da Terra); nas pontas, a sombra rasante alarga muito.
+        "width_km": round(min(widths)[1]) if widths else None,
+        "starts_at": central[0][2] if central else None, "ends_at": central[-1][2] if central else None,
+    }
+
+
 def lunar_eclipse_events(year: int) -> list[dict]:
     eph, (t0, t1) = E.eph(), _range(year)
     tt, yy, details = eclipselib.lunar_eclipses(t0, t1, eph)

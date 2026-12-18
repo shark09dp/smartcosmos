@@ -86,6 +86,8 @@ FITS_KEYS = {
     "exposure_s": ("EXPTIME", "EXPOSURE"), "gain": ("GAIN",), "iso": ("ISOSPEED", "ISO"), "temp_c": ("CCD-TEMP", "CCDTEMP", "SET-TEMP"),
     "date_taken": ("DATE-OBS",), "camera": ("INSTRUME",), "image_type": ("IMAGETYP", "FRAME"), "filter": ("FILTER",),
     "focal_mm": ("FOCALLEN",), "pixel_um": ("XPIXSZ",), "telescope": ("TELESCOP",), "object": ("OBJECT",),
+    # Centro apontado (dica para o plate solving): graus (Seestar, ASIAIR, N.I.N.A.) ou texto "hh mm ss".
+    "ra_deg": ("RA",), "dec_deg": ("DEC",), "ra_str": ("OBJCTRA",), "dec_str": ("OBJCTDEC",),
 }
 
 
@@ -174,7 +176,7 @@ def read_frame(path: str | Path) -> Frame:
 
 def read_metadata(path: str | Path, frame: Frame) -> dict:
     """EXIF (RAW/JPG) ou cabeçalho (FITS), já normalizado para o diagnóstico."""
-    out = {k: v for k, v in frame.meta.items() if k in ("exposure_s", "iso", "gain", "temp_c", "date_taken", "camera", "image_type", "filter", "focal_mm", "pixel_um", "telescope", "object")}
+    out = {k: v for k, v in frame.meta.items() if k in ("exposure_s", "iso", "gain", "temp_c", "date_taken", "camera", "image_type", "filter", "focal_mm", "pixel_um", "telescope", "object", "ra_deg", "dec_deg", "ra_str", "dec_str")}
     if family(ext_of(Path(path).name)) in ("raw", "image", "tiff"):
         for k, v in read_exif(path).items():
             if k in ("exposure_s", "iso", "date_taken", "camera", "focal_mm", "f_number"):

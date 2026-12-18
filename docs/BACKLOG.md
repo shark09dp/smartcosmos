@@ -43,10 +43,11 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 - [x] Manter a API leve, sem essas dependências.
 - [x] Rodar o `license-gate` também na imagem do worker.
 
-### BL-007 — Ajuda: tours e "pergunte ao manual"
-- [ ] Tour guiado de primeiro uso (como no mestre_erp).
-- [ ] Perguntas em linguagem natural sobre os guias, respondidas pela IA só com o texto dos guias.
-- [ ] Medir quais guias são abertos, para melhorar os que ninguém acha.
+### BL-007 — Ajuda: tours e "pergunte ao manual" ✅ (2026-12-18)
+- [x] Tour de primeiro uso (6 passos, uma vez por navegador; "Refazer o tour" na página Ajuda).
+- [x] "Perguntar ao manual": o navegador escolhe os 3 guias mais ligados à pergunta e a IA (tarefa `help_answer`) responde só com eles. Conta na cota de IA.
+- [x] Métrica de guias abertos (`help_guide_views`, só o id do guia) e ranking em Admin › Sistema.
+- [ ] Tour com destaque na própria tela (spotlight nos botões), se o tour em janela não bastar.
 
 ### BL-008 — Backup local
 - [ ] Rodar `pg_dump` diário do `cosmos_db` para uma pasta fora do repositório, com retenção de 7 dias.
@@ -57,15 +58,18 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 - [x] Push direto e force-push bloqueados, inclusive para o admin.
 - Sem exigência de aprovação, porque o projeto tem uma pessoa só.
 
-### BL-010 — Ficha de campo em PDF pelo servidor
-Hoje a ficha e os tutoriais saem pelo "Imprimir / Salvar como PDF" do navegador, com layout A4 no `@media print`.
-- [ ] Gerar o PDF no backend (ReportLab), para enviar por e-mail ou baixar no celular sem a janela de impressão.
+### BL-010 — Ficha de campo em PDF pelo servidor ✅ (2026-12-18)
+- [x] `GET /sessions/{id}/field-sheet.pdf` (ReportLab, BSD) e o botão "Baixar PDF" na ficha.
+- [ ] Tutoriais em PDF pelo servidor (hoje continuam pelo "Imprimir" do navegador).
 
-### BL-011 — Melhorias do calendário e do planejador
-- [ ] Alertas de evento (e-mail ou notificação) para eventos marcados.
-- [ ] Mapa da faixa de totalidade dos eclipses solares (hoje mostramos o ponto de máximo e as circunstâncias locais).
-- [ ] Mais alvos no catálogo e alvo personalizado (RA/Dec digitados).
-- [ ] "Copiloto da noite": a IA reescreve o resumo da noite em linguagem mais conversada, só com os fatos calculados.
+### BL-011 — Melhorias do calendário e do planejador ✅ (2026-12-18, menos o e-mail)
+- [x] Lembretes de eventos: aviso no sino do topo (beat a cada 15 min) e notificação do navegador com a aba aberta.
+- [ ] Lembrete por e-mail: falta configurar SMTP (e decidir o provedor).
+- [x] Mapa da faixa de totalidade/anel dos eclipses solares (cálculo nosso, Terra esférica; largura conferida com 2026 e 2027).
+- [ ] Faixa do eclipse com o achatamento da Terra e os limites da penumbra (visibilidade da fase parcial).
+- [x] Alvo personalizado (RA/Dec digitados), também no plate solving.
+- [ ] Mais alvos no catálogo embutido.
+- [x] "Copiloto da noite" (tarefa `session_advice`), só com os fatos do plano, sem coordenadas.
 
 ### BL-012 — Catálogo e equipamentos (sugestões de 2026-12-18)
 - [ ] Calculadora: montagem altazimutal GoTo (e smart telescopes) ainda conta como "sem acompanhamento" no NPF; tratar com limite pela rotação de campo.
@@ -84,15 +88,18 @@ Hoje a ficha e os tutoriais saem pelo "Imprimir / Salvar como PDF" do navegador,
   - aviso de tempo estimado na tela;
   - GPU.
 - [ ] Testar com RAW reais de várias câmeras (CR2 da T3i, CR3, NEF, ARW, DNG do Galaxy S25+, FITS do Seestar) e ajustar os limites do diagnóstico com sessões reais.
-- [ ] Aplicar `retention_days_raw` do plano (apagar originais antigos, mantendo os resultados), com aviso antes.
-- [ ] Upload retomável (arquivo grande que cai no meio recomeça do ponto onde parou).
-- [ ] Empilhar sessões diferentes do mesmo alvo (várias noites) e flat-darks.
-- [ ] Drizzle 2x para focais curtas e redução de estrelas no tratamento.
-- [ ] Debayer melhor que o bilinear (VNG/AHD) e calibração de cor fotométrica (PCC, junto com plate solving).
+- [x] Retenção dos originais (`retention_days_raw`, só com empilhamento pronto), com aviso e link para baixar antes. (2026-12-18)
+- [x] Upload retomável em partes de 8 MB (24 h para continuar). (2026-12-18)
+- [x] Empilhar várias noites (cada uma com a própria calibração) e flat-darks. (2026-12-18)
+- [x] Drizzle 2x (Bayer drizzle) e redução de estrelas no tratamento. (2026-12-18)
+- [ ] Drizzle mais rápido (hoje ~20 s por frame de 18 MP, em Python/numpy).
+- [x] Debayer Malvar-He-Cutler (menos cor falsa que o bilinear) e correção cosmética de pixels quentes. (2026-12-18)
+- [x] Plate solving com dica (alvo, cabeçalho FITS ou kit) e calibração de cor fotométrica pelo Gaia (VizieR II/374). (2026-12-18)
+- [ ] Plate solving às cegas (sem alvo nem escala) e sem internet (catálogo local).
+- [x] Análise da imagem empilhada, recomendação de tratamento e explicação pela IA. Novos passos: deconvolução, HDR, contraste local e SCNR. (2026-12-18)
 - [ ] Prévia do tratamento mais rápida para imagens muito grandes (cache do empilhamento reduzido).
 
 ## Ideias pós-MVP
-- Plate solving e PCC (calibração de cor fotométrica).
 - Migração de armazenamento para S3/R2.
 - Cobrança (Stripe).
 - Clubes/organizações com chave de IA própria.

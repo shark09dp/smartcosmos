@@ -1,11 +1,15 @@
 "use client";
 
-/** Empilhamento: opções de calibração e rejeição, botão de empilhar e os resultados (com o empilhamento esticado). */
-import { useState } from "react";
+/**
+ * Empilhamento: calibração (darks, flats, bias, flat-darks), correção cosmética, debayer, rejeição, drizzle 2x e a
+ * junção com outras noites do mesmo alvo; depois, os resultados (com o empilhamento esticado).
+ */
+import { useEffect, useState } from "react";
 import { Layers } from "lucide-react";
-import { Banner, Button, Card, Checkbox, EmptyState, Photo, Slider, useToast } from "@/src/components/ui";
+import { Banner, Button, Card, Checkbox, EmptyState, Field, Photo, Select, Slider, useToast } from "@/src/components/ui";
 import { ApiError, api, fileUrl, json } from "@/src/services/http";
-import type { Diagnosis, Job, ProcessingOptions } from "@/src/services/types";
+import type { Diagnosis, Job, ProcessingOptions, ProcessingSession } from "@/src/services/types";
+import { formatNightDate } from "@/src/utils/format";
 import { seconds } from "./labels";
 import { JobCard } from "./JobCard";
 
@@ -14,8 +18,19 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
 }) {
   const toast = useToast();
   const c = diagnosis.summary.counts;
-  const [opts, setOpts] = useState({ rejection: true, sigma: 3, use_darks: true, use_flats: true, use_bias: true });
+  const [opts, setOpts] = useState({
+    rejection: true, sigma: 3, use_darks: true, use_flats: true, use_bias: true, use_flat_darks: true,
+    cosmetic: true, debayer: "mhc" as "mhc" | "bilinear", drizzle: 1 as 1 | 2, pixfrac: 0.7,
+  });
   const [busy, setBusy] = useState(false);
+  const [others, setOthers] = useState<ProcessingSession[]>([]);
+  const [extra, setExtra] = useState<string[]>([]);
+
+  useEffect(() => {
+    api<ProcessingSession[]>("/processing/sessions")
+      .then((list) => setOthers(list.filter((x) => x.id !== sessionId && x.counts.light > 0)))
+      .catch(() => setOthers([]));
+  }, [sessionId]);
   const stacks = jobs.filter((j) => j.kind === "stack");
   const running = stacks.some((j) => j.status === "queued" || j.status === "running");
   const accepted = diagnosis.summary.lights_accepted;
@@ -26,7 +41,11 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
     try {
       await api(`/sessions/${sessionId}/stack`, {
         method: "POST",
-        body: json({ rejection: opts.rejection, sigma_low: opts.sigma, sigma_high: opts.sigma, use_darks: opts.use_darks, use_flats: opts.use_flats, use_bias: opts.use_bias }),
+        body: json({
+          rejection: opts.rejection, sigma_low: opts.sigma, sigma_high: opts.sigma, use_darks: opts.use_darks, use_flats: opts.use_flats,
+          use_bias: opts.use_bias, use_flat_darks: opts.use_flat_darks, cosmetic: opts.cosmetic, debayer: opts.debayer, drizzle: opts.drizzle,
+          pixfrac: opts.pixfrac, extra_session_ids: extra,
+        }),
       });
       toast.success("Empilhamento na fila. Você pode sair desta tela: ele continua rodando.");
       refresh();
@@ -46,11 +65,60 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
             {accepted} light(s) aceito(s){limit && accepted > limit ? `: o seu plano empilha os ${limit} melhores` : ""}. O melhor frame vira a referência do alinhamento.
           </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-4">
           <Checkbox checked={opts.use_darks && c.dark > 0} disabled={!c.dark} onChange={(v) => setOpts({ ...opts, use_darks: v })} label={`Usar darks (${c.dark})`} />
           <Checkbox checked={opts.use_flats && c.flat > 0} disabled={!c.flat} onChange={(v) => setOpts({ ...opts, use_flats: v })} label={`Usar flats (${c.flat})`} />
           <Checkbox checked={opts.use_bias && c.bias > 0} disabled={!c.bias} onChange={(v) => setOpts({ ...opts, use_bias: v })} label={`Usar bias (${c.bias})`} />
+          <Checkbox
+            checked={opts.use_flat_darks && (c.flat_dark ?? 0) > 0}
+            disabled={!c.flat_dark}
+            onChange={(v) => setOpts({ ...opts, use_flat_darks: v })}
+            label={`Usar flat-darks (${c.flat_dark ?? 0})`}
+          />
         </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Debayer (câmeras coloridas)">
+            <Select value={opts.debayer} onChange={(e) => setOpts({ ...opts, debayer: e.target.value as "mhc" | "bilinear" })}>
+              <option value="mhc">Alta qualidade (Malvar-He-Cutler)</option>
+              <option value="bilinear">Bilinear (mais simples)</option>
+            </Select>
+          </Field>
+          <Field label="Drizzle" hint="2x ganha resolução em focais curtas, com dithering e muitos frames. Mais lento e com mais ruído por pixel.">
+            <Select value={String(opts.drizzle)} onChange={(e) => setOpts({ ...opts, drizzle: Number(e.target.value) as 1 | 2 })}>
+              <option value="1">Sem drizzle (1x)</option>
+              <option value="2">Drizzle 2x</option>
+            </Select>
+          </Field>
+          {opts.drizzle === 2 && (
+            <Slider
+              label="Tamanho da gota (pixfrac)"
+              value={opts.pixfrac}
+              min={0.4}
+              max={1}
+              step={0.05}
+              onChange={(v) => setOpts({ ...opts, pixfrac: v })}
+              format={(v) => v.toLocaleString("pt-BR")}
+              hint="Menor = mais nítido, mas pode deixar buracos com poucos frames. 0,7 é o padrão."
+            />
+          )}
+        </div>
+        <Checkbox checked={opts.cosmetic} onChange={(v) => setOpts({ ...opts, cosmetic: v })} label="Correção cosmética (troca pixels quentes isolados pela média dos vizinhos)" />
+        {others.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-ink">Juntar com outras noites do mesmo alvo</p>
+            <p className="text-xs text-ink-muted">Cada noite é calibrada com os próprios darks e flats; tudo é alinhado ao melhor frame.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {others.map((o) => (
+                <Checkbox
+                  key={o.id}
+                  checked={extra.includes(o.id)}
+                  onChange={(on) => setExtra((cur) => (on ? [...cur, o.id] : cur.filter((x) => x !== o.id)))}
+                  label={`${o.title} · ${formatNightDate(o.night_date, "short")} · ${o.counts.light} lights`}
+                />
+              ))}
+            </div>
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Checkbox checked={opts.rejection} onChange={(v) => setOpts({ ...opts, rejection: v })} label="Rejeitar satélites, aviões e pixels quentes (precisa de 5 ou mais lights)" />
           <Slider
@@ -68,7 +136,7 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
         {!diagnosis.ready_to_stack && (
           <Banner tone="info">{diagnosis.summary.pending ? "Espere a análise de todos os arquivos terminar." : "São precisos pelo menos 2 lights aceitos."}</Banner>
         )}
-        <Button icon={Layers} onClick={start} loading={busy} disabled={!diagnosis.ready_to_stack || running}>
+        <Button icon={Layers} onClick={start} loading={busy} disabled={(!diagnosis.ready_to_stack && extra.length === 0) || running}>
           {running ? "Empilhamento em andamento" : "Empilhar"}
         </Button>
       </Card>
@@ -90,6 +158,9 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
                     ["Calibração", Object.keys(j.result.masters ?? {}).join(", ") || "nenhuma"],
                     ["Ruído vs. 1 frame", j.result.noise_gain ? `${j.result.noise_gain.toLocaleString("pt-BR")}× menor` : "—"],
                     ["Pixels rejeitados", j.result.rejected_pct != null ? `${j.result.rejected_pct.toLocaleString("pt-BR")}%` : "—"],
+                    ["Noites", String(j.result.nights ?? 1)],
+                    ["Drizzle", j.result.drizzle ? `2x (gota ${j.result.drizzle.pixfrac.toLocaleString("pt-BR")})` : "não"],
+                    ["Pixels quentes corrigidos", j.result.cosmetic_fixed != null ? j.result.cosmetic_fixed.toLocaleString("pt-BR") : "—"],
                   ].map(([k, v]) => (
                     <div key={String(k)} className="flex justify-between gap-3">
                       <dt className="text-ink-faint">{k}</dt>

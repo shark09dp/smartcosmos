@@ -40,9 +40,14 @@ class ResolvedTarget:
         return E.body(self.body_key) if self.body_key else E.star(self.ra_hours, self.dec_deg)
 
 
-def resolve_target(key: str | None) -> ResolvedTarget | None:
+def resolve_target(key: str | None, custom: ResolvedTarget | None = None) -> ResolvedTarget | None:
+    """`custom` é o alvo personalizado já carregado do banco (a API confere o dono antes)."""
     if not key:
         return None
+    if key.startswith("custom:"):
+        if custom is None or custom.key != key:
+            raise ValueError("Alvo desconhecido.")
+        return custom
     if key == "moon":
         return ResolvedTarget("moon", "Lua", "moon", body_key="moon")
     if key.startswith("planet:") and key[7:] in E.PLANETS:
@@ -112,7 +117,8 @@ def rate(moonless_hours: float, dark_hours: float, illumination: float) -> str:
     return "ruim"
 
 
-def night_profile(night_date: date, lat: float, lon: float, elevation_m: float, tz: str, target_key: str | None = None) -> dict:
+def night_profile(night_date: date, lat: float, lon: float, elevation_m: float, tz: str, target_key: str | None = None,
+                  custom: ResolvedTarget | None = None) -> dict:
     E.check_year(night_date.year)
     zone = ZoneInfo(tz)
     ts, eph = E.ts(), E.eph()
@@ -120,7 +126,7 @@ def night_profile(night_date: date, lat: float, lon: float, elevation_m: float, 
     t0, t1 = E.utc(start), E.utc(end)
     obs = E.observer(lat, lon, elevation_m)
     topos = E.topos(lat, lon, elevation_m)
-    target = resolve_target(target_key)
+    target = resolve_target(target_key, custom)
 
     # Crepúsculos: transições do estado do Sol (4 dia, 3 civil, 2 náutico, 1 astronômico, 0 noite).
     f = almanac.dark_twilight_day(eph, topos)
@@ -263,6 +269,6 @@ def rank_targets(night_date: date, lat: float, lon: float, elevation_m: float, t
     for t in targets:
         alt = at.observe(E.star(t.ra_hours, t.dec_deg)).apparent().altaz()[0].degrees
         tr = _track(alt, dark, moonless, times, zone, GOOD_ALT)
-        out.append({"key": t.key, "name": t.name, "kind": t.kind, "difficulty": t.difficulty, "max_alt_dark": tr["max_alt_dark"],
+        out.append({"key": t.key, "name": t.name, "kind": t.kind, "difficulty": getattr(t, "difficulty", "personalizado"), "max_alt_dark": tr["max_alt_dark"],
                     "best_time": tr["best_time"], "hours_moonless": tr["hours_moonless"], "hours_dark": tr["hours_dark"]})
     return sorted(out, key=lambda x: (-x["hours_moonless"], -x["hours_dark"], -(x["max_alt_dark"] or -90)))

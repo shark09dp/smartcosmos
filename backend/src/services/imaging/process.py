@@ -4,10 +4,14 @@
 2. remoção do gradiente (poluição luminosa, Lua, vinheta que sobrou): por amostras do fundo e polinômio de grau 2
    ("auto"), ou pelo modelo do GraXpert ("ai", só em modo personal e com o modelo instalado);
 3. neutralização do fundo (céu cinza, sem cor);
-4. calibração de cor pelas estrelas (a média das estrelas vira branca);
-5. stretch: arcsinh, que preserva a cor das estrelas, e depois ponto de preto e meio-tom com o fundo num nível fixo;
-6. redução de ruído: wavelet (padrão), BM3D ou IA do GraXpert (estes dois de uso não comercial);
-7. contraste (curva em S suave) e saturação.
+4. calibração de cor: pelas estrelas (a média das estrelas vira branca) ou fotométrica (PCC: cada estrela comparada
+   com o catálogo Gaia RGB, depois do plate solving; ver astrometry.py);
+5. deconvolução (Richardson-Lucy na luminância, ainda linear), com máscara que protege o fundo e as estrelas saturadas;
+6. stretch: arcsinh, que preserva a cor das estrelas, e depois ponto de preto e meio-tom com o fundo num nível fixo;
+7. redução de ruído: wavelet (padrão), BM3D ou IA do GraXpert (estes dois de uso não comercial);
+8. redução de estrelas (erosão só dentro da máscara de estrelas);
+9. HDR (comprime núcleos brilhantes) e contraste local (CLAHE na luminância);
+10. contraste (curva em S suave), saturação e SCNR (tira o verde que sobra, "average neutral").
 
 O mesmo código gera o preview (imagem reduzida, fila light) e a versão final (resolução cheia, fila heavy).
 """
@@ -220,6 +224,130 @@ def contrast(img: np.ndarray, amount: float) -> np.ndarray:
     return np.clip((1 - amount) * img + amount * smooth, 0, 1)
 
 
+def scnr(img: np.ndarray, amount: float) -> np.ndarray:
+    """SCNR "average neutral": o verde não passa da média de vermelho e azul (quase nada no céu é verde)."""
+    if img.shape[2] != 3 or amount <= 0:
+        return img
+    g_max = (img[..., 0] + img[..., 2]) / 2
+    out = img.copy()
+    out[..., 1] = img[..., 1] * (1 - amount) + np.minimum(img[..., 1], g_max) * amount
+    return out
+
+
+def _star_fwhm(lum: np.ndarray) -> float | None:
+    from .metrics import detect, good_stars
+
+    _, bkg, objs, _ = detect(np.ascontiguousarray(lum, dtype=np.float32))
+    stars = good_stars(objs, 0.9 - float(np.median(bkg.back())))
+    if len(stars) < 5:
+        return None
+    return float(np.median(2.3548 * np.sqrt((stars["a"] ** 2 + stars["b"] ** 2) / 2)))
+
+
+def deconvolve(img: np.ndarray, strength: float) -> tuple[np.ndarray, dict | None]:
+    """Richardson-Lucy na luminância linear com PSF gaussiana do FWHM medido. Só onde há sinal (o fundo não ganha
+    ruído) e longe dos núcleos saturados (sem anel escuro em volta das estrelas brilhantes)."""
+    if strength <= 0:
+        return img, None
+    from scipy.ndimage import gaussian_filter
+    from skimage.restoration import richardson_lucy
+
+    lum = img.mean(axis=2)
+    fwhm = _star_fwhm(lum)
+    if fwhm is None or fwhm < 1.8:
+        return img, {"skipped": "estrelas pequenas ou poucas demais para deconvoluir"}
+    sigma = fwhm / 2.3548
+    r = int(np.ceil(3 * sigma))
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    psf = np.exp(-(xx ** 2 + yy ** 2) / (2 * sigma ** 2))
+    psf /= psf.sum()
+    bg = _clipped_median(_sample(lum).ravel())
+    noise = float(np.median(np.abs(_sample(lum) - bg)) * 1.4826) or 1e-6
+    top = float(np.percentile(lum, 99.99)) or 1.0
+    norm = np.clip((lum - bg + 3 * noise) / max(top, 1e-6), 1e-6, 1)
+    iters = int(round(5 + 25 * strength))
+    dec = richardson_lucy(norm.astype(np.float32), psf.astype(np.float32), num_iter=iters, clip=False)
+    dec = dec * max(top, 1e-6) + bg - 3 * noise
+    # Máscara: só sinal (> fundo + 3σ, suavizada), sem núcleos quase saturados.
+    signal = gaussian_filter(np.clip((gaussian_filter(lum, 2) - bg) / (6 * noise), 0, 1), 2)
+    cores = gaussian_filter((lum > 0.8 * top).astype(np.float32), 3 * sigma) > 0.05
+    mask = signal * (~cores) * float(np.clip(strength * 1.5, 0, 1))
+    new_lum = lum * (1 - mask) + dec * mask
+    ratio = np.where(lum > 1e-6, new_lum / np.maximum(lum, 1e-6), 1.0)[..., None]
+    return np.clip(img * np.clip(ratio, 0.2, 5.0), 0, None).astype(np.float32), {"fwhm_px": round(fwhm, 2), "iterations": iters}
+
+
+def star_mask(img: np.ndarray, grow: float = 1.6) -> tuple[np.ndarray, float]:
+    """Máscara suave (0 a 1) das estrelas e o raio típico delas (px). Detecção na luminância já esticada."""
+    import cv2
+
+    from .metrics import detect
+
+    lum = img.mean(axis=2) if img.shape[2] > 1 else img[..., 0]
+    _, _, objs, _ = detect(np.ascontiguousarray(lum, dtype=np.float32), 4.0)
+    mask = np.zeros(lum.shape, np.float32)
+    if len(objs) == 0:
+        return mask, 0.0
+    # Objetos muito grandes (nebulosa, galáxia) ficam fora: só formas compactas e quase redondas.
+    ok = (objs["a"] < 12) & (objs["b"] / np.maximum(objs["a"], 1e-6) > 0.4)
+    objs = objs[ok]
+    for o in objs:
+        rad = max(1.5, grow * 2.5 * float(o["a"]))
+        cv2.circle(mask, (int(round(o["x"])), int(round(o["y"]))), int(round(rad)), 1.0, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), 1.2)
+    return np.clip(mask, 0, 1), float(np.median(objs["a"])) if len(objs) else 0.0
+
+
+def reduce_stars(img: np.ndarray, amount: float) -> tuple[np.ndarray, dict | None]:
+    """Estrelas menores: erosão em tons de cinza (mínimo local) só dentro da máscara de estrelas."""
+    if amount <= 0:
+        return img, None
+    import cv2
+
+    mask, a = star_mask(img)
+    if not mask.any():
+        return img, {"stars": 0}
+    k = int(np.clip(round(1 + 2 * amount * max(a, 1.0)), 1, 7))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
+    eroded = np.stack([cv2.erode(img[..., c], kernel) for c in range(img.shape[2])], axis=2)
+    # Erosão deixa o miolo da estrela; uma pitada de desfoque evita borda dura.
+    eroded = np.stack([cv2.GaussianBlur(eroded[..., c], (0, 0), 0.7) for c in range(img.shape[2])], axis=2)
+    m = (mask * float(np.clip(amount, 0, 1)))[..., None]
+    out = img * (1 - m) + np.minimum(img, eroded + (img - eroded) * 0.25) * m
+    return np.clip(out, 0, 1).astype(np.float32), {"kernel_px": k}
+
+
+def hdr(img: np.ndarray, amount: float) -> np.ndarray:
+    """Comprime a escala grande (núcleo de galáxia, centro de nebulosa) e devolve o detalhe fino por cima."""
+    if amount <= 0:
+        return img
+    import cv2
+
+    lum = img.mean(axis=2)
+    sigma = max(img.shape[:2]) / 60
+    base = cv2.GaussianBlur(lum, (0, 0), sigma)
+    detail = lum - base
+    comp = base / (1 + amount * 2.0 * base ** 2) * (1 + amount * 2.0 * 0.25)  # o fundo (base ~ 0,1-0,3) muda pouco
+    new = np.clip(comp + detail, 0, None)
+    new /= max(float(np.percentile(new, 99.99)), 1e-6)
+    ratio = np.where(lum > 1e-6, new / np.maximum(lum, 1e-6), 1.0)[..., None]
+    return np.clip(img * ratio, 0, 1).astype(np.float32)
+
+
+def local_contrast(img: np.ndarray, amount: float) -> np.ndarray:
+    """CLAHE na luminância: realça estruturas (poeira, braços de galáxia) sem mexer na cor."""
+    if amount <= 0:
+        return img
+    from skimage.exposure import equalize_adapthist
+
+    lum = np.clip(img.mean(axis=2), 0, 1)
+    tile = max(8, int(max(img.shape[:2]) / 8))
+    eq = equalize_adapthist(lum, kernel_size=tile, clip_limit=0.004 + 0.012 * amount).astype(np.float32)
+    new = lum * (1 - amount) + eq * amount
+    ratio = np.where(lum > 1e-4, new / np.maximum(lum, 1e-4), 1.0)[..., None]
+    return np.clip(img * np.clip(ratio, 0, 4), 0, 1).astype(np.float32)
+
+
 def saturate(img: np.ndarray, amount: float) -> np.ndarray:
     if img.shape[2] != 3 or abs(amount - 1) < 1e-3:
         return img
@@ -229,30 +357,82 @@ def saturate(img: np.ndarray, amount: float) -> np.ndarray:
 
 # ------------------------------------------------------------------ pipeline
 
-def run(img: np.ndarray, params: dict, progress: Progress | None = None) -> tuple[np.ndarray, dict]:
-    """`img`: empilhamento linear (H, W, C). Devolve a imagem final em [0, 1] e o relatório de cada passo."""
+def run(img: np.ndarray, params: dict, progress: Progress | None = None, context: dict | None = None) -> tuple[np.ndarray, dict]:
+    """`img`: empilhamento linear (H, W, C). Devolve a imagem final em [0, 1] e o relatório de cada passo.
+
+    `context` (opcional): {"astrometry": {"header": WCS, "catalog": estrelas}, "factor": escala da prévia}, para a
+    calibração fotométrica."""
+    from ..imaging_options import normalize_params
+
+    params = normalize_params(params)
+    ctx = context or {}
     p = progress or (lambda _s, _f: None)
     report: dict = {}
     p("Cortando as bordas", 0.05)
+    h0, w0 = img.shape[:2]
     x = crop(img.astype(np.float32), float(params["crop_pct"]))
-    p("Removendo o gradiente", 0.15)
+    dy, dx = (h0 - x.shape[0]) // 2, (w0 - x.shape[1]) // 2
+    p("Removendo o gradiente", 0.12)
     x, report["gradient"] = remove_gradient(x, params["gradient"], float(params["gradient_strength"]))
-    p("Neutralizando o fundo", 0.35)
+    p("Neutralizando o fundo", 0.3)
     x, bg = neutralize(x)
     report["color_factors"] = None
-    if params["color_calibration"]:
-        p("Calibrando a cor pelas estrelas", 0.4)
-        factors = star_color_calibration(x, bg)
+    report["color_calibration"] = "none"
+    cc = params["color_calibration"]
+    if cc != "none" and x.shape[2] == 3:
+        factors = None
+        if cc == "photometric":
+            p("Calibração fotométrica (catálogo Gaia)", 0.34)
+            factors = _photometric(x, bg, ctx, (dy, dx), report)
+        if factors is None:
+            p("Calibrando a cor pelas estrelas", 0.36)
+            factors = star_color_calibration(x, bg)
+            if factors:
+                report["color_calibration"] = "stars"
         if factors:
             x = np.clip(bg.mean() + (x - bg.mean()) * np.asarray(factors, np.float32), 0, None)
             report["color_factors"] = [round(f, 3) for f in factors]
-    p("Esticando (stretch)", 0.55)
+    if float(params["deconvolution"]) > 0:
+        p("Deconvolução (nitidez das estrelas e detalhes)", 0.42)
+        x, report["deconvolution"] = deconvolve(x, float(params["deconvolution"]))
+    p("Esticando (stretch)", 0.52)
     x = stretch(x, float(params["stretch"]), float(params["background_level"]))
-    p("Reduzindo o ruído", 0.7)
+    p("Reduzindo o ruído", 0.6)
     x, report["denoise"] = denoise(x, params["denoise"], float(params["denoise_strength"]))
-    p("Contraste e saturação", 0.92)
+    if float(params["star_reduction"]) > 0:
+        p("Reduzindo as estrelas", 0.8)
+        x, report["star_reduction"] = reduce_stars(x, float(params["star_reduction"]))
+    if float(params["hdr"]) > 0:
+        p("Protegendo os núcleos (HDR)", 0.85)
+        x = hdr(x, float(params["hdr"]))
+    if float(params["local_contrast"]) > 0:
+        p("Contraste local", 0.88)
+        x = local_contrast(x, float(params["local_contrast"]))
+    p("Contraste, saturação e verde", 0.93)
     x = saturate(contrast(x, float(params["contrast"])), float(params["saturation"]))
+    x = scnr(x, float(params["scnr"]))
     return x.astype(np.float32), report
+
+
+def _photometric(x: np.ndarray, bg: np.ndarray, ctx: dict, offset: tuple[int, int], report: dict) -> list[float] | None:
+    """Fatores pela PCC; sem plate solving ou sem catálogo, devolve None (cai na calibração pelas estrelas)."""
+    from . import astrometry
+
+    astro = ctx.get("astrometry")
+    if not astro:
+        report["color_note"] = "Sem plate solving: usei a calibração pelas estrelas. Analise a imagem com o alvo definido."
+        return None
+    try:
+        wcs = astrometry.wcs_from_header(astro["header"], float(ctx.get("factor", 1.0)))
+        wcs.wcs.crpix = wcs.wcs.crpix - np.array([offset[1], offset[0]])  # o corte das bordas desloca a origem
+        cat = np.array([tuple(r) for r in astro["catalog"]], dtype=[("ra", "f8"), ("dec", "f8"), ("b", "f8"), ("g", "f8"), ("r", "f8")])
+        res = astrometry.photometric_factors(x, wcs, cat, bg)
+    except astrometry.AstrometryError as exc:
+        report["color_note"] = f"{exc} Usei a calibração pelas estrelas."
+        return None
+    report["color_calibration"] = "photometric"
+    report["pcc_stars"] = res["stars"]
+    return res["factors"]
 
 
 def downscale(img: np.ndarray, max_side: int) -> np.ndarray:

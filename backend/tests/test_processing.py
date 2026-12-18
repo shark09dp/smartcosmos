@@ -71,7 +71,7 @@ async def test_resumo_das_sessoes(world, queued):
     await _upload(world, s["id"], _fits(value=0.01), name="d.fits", frame_type="dark")
     rows = (await world.client.get("/processing/sessions", headers=world.ha)).json()
     row = next(r for r in rows if r["id"] == s["id"])
-    assert row["counts"] == {"light": 1, "dark": 1, "flat": 0, "bias": 0} and row["has_plan"] is False
+    assert row["counts"] == {"light": 1, "dark": 1, "flat": 0, "bias": 0, "flat_dark": 0} and row["has_plan"] is False
     assert (await world.client.get("/processing/sessions", headers=world.hb)).json() == []
 
 
@@ -194,6 +194,29 @@ async def test_empilhamento_reserva_cota_e_escolhe_os_melhores(world, queued):
     assert (await world.db.execute(select(QuotaReservation).where(QuotaReservation.user_id == world.a.id))).scalars().all() == []
 
 
+async def test_empilhamento_de_varias_noites_e_flat_darks(world, queued):
+    s1 = await _session(world, title="Noite 1")
+    s2 = await _session(world, title="Noite 2")
+    a = [(await _upload(world, s1["id"], _fits(50 + i), name=f"a{i}.fits")).json()["id"] for i in range(2)]
+    b = [(await _upload(world, s2["id"], _fits(60 + i), name=f"b{i}.fits")).json()["id"] for i in range(2)]
+    fd = (await _upload(world, s2["id"], _fits(value=0.02), name="fd.fits", frame_type="flat_dark")).json()["id"]
+    for fid in a + b:
+        await _ready(world, fid)
+    await _ready(world, fd, frame_type="flat_dark", metrics={"median": 0.02})
+    body = {"extra_session_ids": [s2["id"]], "drizzle": 2, "pixfrac": 0.6, "debayer": "bilinear", "cosmetic": False}
+    r = await world.client.post(f"/sessions/{s1['id']}/stack", json=body, headers=world.ha)
+    assert r.status_code == 201, r.text
+    p = r.json()["params"]
+    assert set(p["light_ids"]) == set(a + b)
+    assert p["groups"][0]["session_id"] == s2["id"] and set(p["groups"][0]["light_ids"]) == set(b)
+    assert p["groups"][0]["flat_dark_ids"] == [fd]
+    assert (p["drizzle"], p["pixfrac"], p["debayer"], p["cosmetic"]) == (2, 0.6, "bilinear", False)
+    # Sessão de outra pessoa: 404; a própria sessão como "extra": 422.
+    other = await _session(world, headers=world.hb)
+    assert (await world.client.post(f"/sessions/{s2['id']}/stack", json={"extra_session_ids": [other["id"]]}, headers=world.ha)).status_code == 404
+    assert (await world.client.post(f"/sessions/{s2['id']}/stack", json={"extra_session_ids": [s2["id"]]}, headers=world.ha)).status_code == 422
+
+
 async def test_empilhar_exige_analise_concluida(world, queued):
     s = await _session(world)
     for i in range(2):
@@ -243,6 +266,81 @@ async def test_copiloto_so_com_fatos_e_sem_dados_pessoais(world, queued):
     assert queued[-1] == ("copilot", (job["id"],))
 
 
+ANALYSIS = {
+    "width": 3000, "height": 2000, "channels": 3, "background_snr": 40,
+    "gradient": {"amplitude_pct": 18, "brightest_side": "base", "radial_share": 0.2, "vignetting_pct": 0},
+    "signal": {"extended_area_pct": 30, "dynamic_range": 3, "object_snr": 6},
+    "stars": {"count_per_mp": 300, "fwhm_px": 3.0, "fwhm_arcsec": 6.0, "elongation": 0.05, "saturated_pct": 0.0},
+    "color": {"bg_r_over_g": 1.3, "bg_b_over_g": 0.9, "green_excess_pct": 5}, "black_clip_pct": 0, "hot_pixels_per_mp": 1,
+    "fov_deg": [3, 2], "capabilities": {"gradient_ai": False, "denoise_ai": False, "bm3d": False},
+    "astrometry": {"summary": {"ra_deg": 83.8, "dec_deg": -5.4, "scale_arcsec": 2.0}, "file": "u/x/astrometry.json"},
+}
+
+
+async def test_recomendacao_de_tratamento_e_reanalise(world, queued):
+    s = await _session(world)
+    stack_job = await _done_stack(world, s["id"])
+    stack_job.result = {**stack_job.result, "analysis": ANALYSIS, "masters": {"dark": True}}
+    await world.db.flush()
+    r = await world.client.get(f"/jobs/{stack_job.id}/advice", headers=world.ha)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    keys = {p["key"] for p in body["advice"]["problems"]}
+    assert {"gradient", "color_cast", "green", "noise"} <= keys
+    assert body["advice"]["params"]["color_calibration"] == "photometric"
+    assert (await world.client.get(f"/jobs/{stack_job.id}/advice", headers=world.hb)).status_code == 404
+    # O tratamento usa a astrometria da análise.
+    r = await world.client.post(f"/jobs/{stack_job.id}/process", json={"preset": "nebula"}, headers=world.ha)
+    assert r.json()["params"]["astrometry_file"] == "u/x/astrometry.json"
+    # Reanálise com alvo digitado: vira um job na fila light com as dicas.
+    r = await world.client.post(f"/jobs/{stack_job.id}/analyze", json={"target_key": "m42", "scale_arcsec": 2.5}, headers=world.ha)
+    assert r.status_code == 201, r.text
+    job = r.json()
+    assert job["kind"] == "analysis" and job["params"]["hints"]["scale_arcsec"] == 2.5
+    assert job["params"]["hints"]["ra_deg"] == pytest.approx(83.82, abs=0.2)
+    assert queued[-1] == ("analysis", (job["id"],))
+    again = await world.client.post(f"/jobs/{stack_job.id}/analyze", json={}, headers=world.ha)
+    assert again.status_code == 409  # já há uma em andamento
+    assert (await world.client.post(f"/jobs/{stack_job.id}/analyze", json={"target_key": "nada"}, headers=world.ha)).status_code in (404, 409, 422)
+
+
+async def test_explicacao_da_ia_so_com_fatos(world, queued):
+    s = await _session(world, title="Sítio do Fulano")
+    stack_job = await _done_stack(world, s["id"])
+    r = await world.client.post(f"/jobs/{stack_job.id}/advice/ai", headers=world.ha)
+    assert r.status_code == 409  # sem análise
+    stack_job.result = {**stack_job.result, "analysis": ANALYSIS}
+    await world.db.flush()
+    r = await world.client.post(f"/jobs/{stack_job.id}/advice/ai", headers=world.ha)
+    assert r.status_code == 201, r.text
+    job = r.json()
+    assert job["kind"] == "treatment_ai" and job["params"]["ai_task"] == "treatment_advice"
+    prompt = job["params"]["prompt"]
+    assert "Sítio do Fulano" not in prompt and "astrometry.json" not in prompt
+    assert "Modelar o fundo" in prompt  # conhecimento do problema de gradiente
+    assert queued[-1] == ("treatment_ai", (job["id"],))
+    advice = (await world.client.get(f"/jobs/{stack_job.id}/advice", headers=world.ha)).json()
+    assert advice["ai"]["id"] == job["id"]
+
+
+def test_dicas_de_plate_solving_por_prioridade():
+    from types import SimpleNamespace
+
+    from src.api.processing_routes import _hints
+    from src.schemas.processing import AnalyzeIn
+
+    session = SimpleNamespace(target_key="m31", plan={"rig": {"name": "T3i + SV48P", "pixel_um": 4.3, "focal_mm": 500}})
+    h = _hints(session, None, None)
+    assert h["center_source"].startswith("alvo") and h["target_kind"] == "galaxy"
+    assert h["scale_arcsec"] == pytest.approx(1.774, abs=0.01)
+    ref = SimpleNamespace(exif={"ra_str": "05 35 17", "dec_str": "-05 23 28", "focal_mm": 250.0, "pixel_um": 2.9})
+    h = _hints(session, ref, None)
+    assert h["center_source"] == "cabeçalho do arquivo" and h["ra_deg"] == pytest.approx(83.82, abs=0.01)
+    assert h["dec_deg"] == pytest.approx(-5.391, abs=0.01) and h["scale_arcsec"] == pytest.approx(2.393, abs=0.01)
+    h = _hints(session, ref, AnalyzeIn(ra_deg=10.0, dec_deg=41.0, scale_arcsec=3.0))
+    assert (h["ra_deg"], h["scale_arcsec"], h["center_source"]) == (10.0, 3.0, "digitado")
+
+
 async def test_apagar_sessao_apaga_arquivos_e_devolve_cota(world, queued):
     s = await _session(world)
     await _upload(world, s["id"], _fits(50))
@@ -266,3 +364,67 @@ def test_diagnostico_puro_rastro_e_nuvem():
     assert d["summary"]["lights_accepted"] == 3
     assert "flat_level" in {f["code"] for f in d["findings"]}
     assert d["ready_to_stack"] is True
+
+
+# ------------------------------------------------------------------ envio retomável e retenção
+
+async def test_envio_em_partes_retoma_do_ponto_certo(world, queued):
+    s = await _session(world)
+    body = _fits(70)
+    r = await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "grande.fits", "size": len(body), "frame_type": "light"}, headers=world.ha)
+    assert r.status_code == 201, r.text
+    up = r.json()
+    assert up["offset"] == 0 and up["part_bytes"] > 0
+    half = len(body) // 2
+    r = await world.client.put(f"/uploads/{up['id']}", params={"offset": 0}, content=body[:half], headers=world.ha)
+    assert r.json() == {"done": False, "offset": half}
+    # "Caiu a conexão": o navegador pergunta onde parou e manda o resto.
+    assert (await world.client.get(f"/uploads/{up['id']}", headers=world.ha)).json()["offset"] == half
+    assert (await world.client.put(f"/uploads/{up['id']}", params={"offset": 0}, content=body[:10], headers=world.ha)).status_code == 409
+    assert (await world.client.get(f"/uploads/{up['id']}", headers=world.hb)).status_code == 404
+    r = await world.client.put(f"/uploads/{up['id']}", params={"offset": half}, content=body[half:], headers=world.ha)
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert done["done"] and done["frame"]["filename"] == "grande.fits" and not done["frame"]["duplicate"]
+    assert queued[-1] == ("analyze", (done["frame"]["id"],))
+    assert (await _usage(world, world.ha))["used"] == len(body)
+    assert (await world.client.get(f"/uploads/{up['id']}", headers=world.ha)).status_code == 404
+    # Mesmo conteúdo de novo, em partes: não duplica e devolve a cota reservada.
+    up2 = (await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "copia.fits", "size": len(body)}, headers=world.ha)).json()
+    r = await world.client.put(f"/uploads/{up2['id']}", params={"offset": 0}, content=body, headers=world.ha)
+    assert r.json()["frame"]["duplicate"] is True
+    assert (await world.db.execute(select(QuotaReservation).where(QuotaReservation.user_id == world.a.id))).scalars().all() == []
+
+
+async def test_envio_em_partes_cancelado_libera_a_cota(world, queued):
+    s = await _session(world)
+    up = (await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "x.cr2", "size": 5000}, headers=world.ha)).json()
+    assert (await world.client.delete(f"/uploads/{up['id']}", headers=world.hb)).status_code == 404
+    assert (await world.client.delete(f"/uploads/{up['id']}", headers=world.ha)).status_code == 204
+    assert (await world.db.execute(select(QuotaReservation).where(QuotaReservation.user_id == world.a.id))).scalars().all() == []
+    bad = await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "x.exe", "size": 10}, headers=world.ha)
+    assert bad.status_code == 415
+
+
+async def test_retencao_apaga_original_so_com_empilhamento_e_avisa(world, queued):
+    from datetime import datetime, timedelta, timezone
+
+    from src.services.retention import archive_expired
+
+    s = await _session(world)
+    fid = (await _upload(world, s["id"], _fits(80), name="velho.fits")).json()["id"]
+    await _ready(world, fid)
+    frame = await world.db.get(AstroFrame, uuid.UUID(fid))
+    frames = (await world.client.get(f"/sessions/{s['id']}/frames", headers=world.ha)).json()
+    assert frames[0]["expires_at"] is not None and frames[0]["original_url"].startswith("/files/")  # plano free: 7 dias
+    later = datetime.now(timezone.utc) + timedelta(days=8)
+    assert await archive_expired(world.db, later) == 0  # sem empilhamento pronto, nada sai
+    await _done_stack(world, s["id"])
+    used_before = (await _usage(world, world.ha))["used"]
+    assert await archive_expired(world.db, later) == 1
+    await world.db.refresh(frame)
+    assert frame.status == "archived" and frame.size_bytes == 0
+    assert not storage.abs_path(frame.path).exists()
+    assert (await _usage(world, world.ha))["used"] < used_before
+    out = (await world.client.get(f"/sessions/{s['id']}/frames", headers=world.ha)).json()[0]
+    assert out["original_url"] is None and out["expires_at"] is None

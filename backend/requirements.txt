@@ -35,3 +35,6 @@ tzdata==2026.6
 jplephem==2.24
 sgp4==2.27
 numpy==2.5.5
+
+# Ficha de campo em PDF no servidor (BL-010; BSD; aprovada em 2026-12-18, D-010). Traz pillow (MIT-CMU) e charset-normalizer (MIT).
+reportlab==5.1.3

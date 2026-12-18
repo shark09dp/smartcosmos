@@ -172,12 +172,15 @@ export interface Target {
   name: string;
   designation: string;
   kind: string;
-  difficulty: "iniciante" | "intermediario" | "avancado";
-  focal_min_mm: number;
-  focal_max_mm: number;
+  difficulty: "iniciante" | "intermediario" | "avancado" | "personalizado";
+  focal_min_mm?: number;
+  focal_max_mm?: number;
   tip: string;
   magnitude?: number | null;
-  size_arcmin?: number;
+  size_arcmin?: number | null;
+  custom?: boolean;
+  ra_hours?: number;
+  dec_deg?: number;
 }
 
 export interface TargetRank {
@@ -333,7 +336,7 @@ export interface NightWeather {
 
 // ---------------------------------------------------------------- Fases 3 e 4: frames e processamento
 
-export type FrameType = "light" | "dark" | "flat" | "bias";
+export type FrameType = "light" | "dark" | "flat" | "bias" | "flat_dark";
 export type Severity = "danger" | "warning" | "info";
 
 export interface FrameFlag {
@@ -364,7 +367,7 @@ export interface Frame {
   filename: string;
   ext: string;
   size_bytes: number;
-  status: "uploaded" | "analyzing" | "ready" | "failed";
+  status: "uploaded" | "analyzing" | "ready" | "failed" | "archived";
   error: string | null;
   captured_at: string | null;
   exif: { exposure_s?: number; iso?: number; gain?: number; temp_c?: number; camera?: string; width?: number; height?: number; color?: string; bayer?: string | null; filter?: string; focal_mm?: number };
@@ -379,6 +382,8 @@ export interface Frame {
   suggested: "accept" | "reject" | null;
   decision: "accept" | "reject" | null;
   duplicate: boolean;
+  original_url: string | null;
+  expires_at: string | null;
 }
 
 export interface Finding {
@@ -405,7 +410,7 @@ export interface Diagnosis {
   ready_to_stack: boolean;
 }
 
-export type JobKind = "stack" | "process_preview" | "process" | "copilot";
+export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai" | "night_copilot";
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
 export interface Job {
@@ -424,6 +429,9 @@ export interface Job {
     noise_gain?: number;
     rejected_pct?: number;
     masters?: Record<string, boolean>;
+    nights?: number;
+    drizzle?: { scale: number; pixfrac: number; holes_pct: number } | null;
+    cosmetic_fixed?: number | null;
     report?: { gradient?: string; denoise?: string; color_factors?: number[] | null; export_size?: [number, number] };
     text?: string;
     model?: string;
@@ -442,14 +450,71 @@ export interface Job {
 export interface ProcessParams {
   gradient: "none" | "auto" | "ai";
   gradient_strength: number;
-  color_calibration: boolean;
+  color_calibration: "none" | "stars" | "photometric";
+  scnr: number;
+  deconvolution: number;
   stretch: number;
   background_level: number;
   denoise: "none" | "wavelet" | "bm3d" | "ai";
   denoise_strength: number;
+  star_reduction: number;
+  local_contrast: number;
+  hdr: number;
   contrast: number;
   saturation: number;
   crop_pct: number;
+}
+
+export interface TreatmentProblem {
+  key: string;
+  severity: "danger" | "warning" | "info" | "success";
+  title: string;
+  fact: string;
+  fix: string;
+}
+
+export interface PlateSolve {
+  ra_deg: number;
+  dec_deg: number;
+  scale_arcsec: number;
+  rotation_deg: number;
+  fov_deg: [number, number];
+  matches: number;
+  rms_px: number;
+  mirrored: boolean;
+}
+
+export interface SolveHints {
+  ra_deg?: number;
+  dec_deg?: number;
+  center_source?: string;
+  scale_arcsec?: number;
+  scale_source?: string;
+  target_key?: string;
+  target_name?: string;
+  target_kind?: string;
+}
+
+export interface StackAnalysis {
+  width: number;
+  height: number;
+  channels: number;
+  scale_arcsec: number | null;
+  fov_deg: [number, number] | null;
+  stars: { fwhm_px: number | null; fwhm_arcsec: number | null; elongation: number | null; count_per_mp: number | null };
+  signal: { object_snr: number | null; extended_area_pct: number | null; dynamic_range: number | null };
+  gradient: { amplitude_pct: number | null; brightest_side: string };
+  hints?: SolveHints;
+  astrometry?: { summary?: PlateSolve; error?: string; file?: string };
+}
+
+export interface TreatmentAdvice {
+  analysis: StackAnalysis | null;
+  advice: { preset: string; params: ProcessParams; reasons: Record<string, string>; problems: TreatmentProblem[]; next_session: string[] } | null;
+  analysis_job: Job | null;
+  ai: Job | null;
+  error: string | null;
+  default_hints?: SolveHints;
 }
 
 export interface ProcessingOptions {
@@ -474,4 +539,45 @@ export interface ProcessingSession {
   counts: Record<FrameType, number>;
   size_bytes: number;
   stack_thumb_url: string | null;
+}
+
+// ---------------------------------------------------------------- BL-011: alvos, lembretes, avisos e eclipse
+
+export interface CustomTarget {
+  id: string;
+  key: string;
+  name: string;
+  kind: string;
+  ra_hours: number;
+  dec_deg: number;
+  size_arcmin: number | null;
+  magnitude: number | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface EventAlert {
+  event_id: string;
+  remind_hours_before: number;
+  notified_at: string | null;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface EclipsePath {
+  eclipse_type: string;
+  central: [number, number, string][];
+  north: [number, number][];
+  south: [number, number][];
+  width_km: number | null;
+  starts_at: string | null;
+  ends_at: string | null;
 }

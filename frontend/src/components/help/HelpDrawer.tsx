@@ -10,10 +10,12 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, Clock, Search } from "lucide-react";
 import { SlideOverDrawer, Input, Skeleton } from "@/src/components/ui";
 import { OPEN_HELP_EVENT } from "@/src/help/events";
+import { recordGuideView } from "@/src/help/ask";
 import { findGuide, guideHref, guidesForContext } from "@/src/help/registry";
 import { searchGuides } from "@/src/help/search";
 import type { HelpGuide } from "@/src/help/types";
 import { useCurrentTab } from "@/src/hooks/useUrlTab";
+import { AskManual } from "./AskManual";
 import { HelpBlocks } from "./HelpBlocks";
 import { useGuideBody, useGuides } from "./useGuides";
 
@@ -34,14 +36,18 @@ export function HelpDrawer() {
   const pathname = usePathname();
   const tab = useCurrentTab();
   const body = useGuideBody(current);
+  const openGuide = useCallback((g: HelpGuide | undefined, source: "f1" | "ask" | "link" = "f1") => {
+    setCurrent(g);
+    if (g) recordGuideView(g, source);
+  }, []);
 
   const show = useCallback(
     (guideId?: string) => {
-      setCurrent(guideId ? findGuide(guides, guideId) : undefined);
+      openGuide(guideId ? findGuide(guides, guideId) : undefined, guideId ? "link" : "f1");
       setQuery("");
       setOpen(true);
     },
-    [guides],
+    [guides, openGuide],
   );
 
   useEffect(() => {
@@ -93,12 +99,13 @@ export function HelpDrawer() {
         <div className="space-y-5">
           <div className="relative">
             <Search className="absolute top-2.5 left-3 h-4 w-4 text-ink-faint" aria-hidden />
-            <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar na ajuda (ex.: NPF, modo vermelho)" className="pl-9" />
+            <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar ou perguntar (ex.: como tirar o gradiente?)" className="pl-9" />
           </div>
           {query ? (
             <section className="space-y-2">
               <h3 className="text-xs uppercase tracking-wide text-ink-faint">Resultados</h3>
-              {results.length ? results.map((g) => <GuideItem key={`${g.module}/${g.slug}`} g={g} onOpen={setCurrent} />) : <p className="text-sm text-ink-muted">Nenhum guia encontrado. Tente outra palavra.</p>}
+              {results.length ? results.map((g) => <GuideItem key={`${g.module}/${g.slug}`} g={g} onOpen={(x) => openGuide(x)} />) : <p className="text-sm text-ink-muted">Nenhum guia encontrado com todas essas palavras.</p>}
+              <AskManual guides={guides} question={query} onOpen={(x) => openGuide(x, "ask")} />
             </section>
           ) : (
             <>
@@ -106,7 +113,7 @@ export function HelpDrawer() {
                 <section className="space-y-2">
                   <h3 className="text-xs uppercase tracking-wide text-ink-faint">Nesta tela</h3>
                   {here.map((g) => (
-                    <GuideItem key={`${g.module}/${g.slug}`} g={g} onOpen={setCurrent} />
+                    <GuideItem key={`${g.module}/${g.slug}`} g={g} onOpen={(x) => openGuide(x)} />
                   ))}
                 </section>
               )}

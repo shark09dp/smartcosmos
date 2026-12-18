@@ -132,8 +132,10 @@ Decisões de produto ou jurídicas vão em `docs/DECISOES.md`; pendências em `d
 - **Fase 1 (concluída):** Docker, auth, cotas, equipamentos e calculadoras, admin de IA, shell com modo vermelho e ajuda.
 - **Fase 2 (concluída):** calendário astronômico (efemérides com `skyfield` + JPL DE421, chuvas da IMO, eclipses calculados), locais (GeoNames), previsão do tempo (MET Norway), planejador de noite e sessões, fichas de campo e tutoriais imprimíveis.
 - **Fase 3 (concluída):** upload em streaming, leitura de RAW/FITS/TIFF, diagnóstico de frames e previews (imagem científica separada, `Dockerfile.worker`).
-- **Fase 4 (concluída):** empilhamento com calibração e rejeição, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA. Próximos passos em BL-013.
+- **Fase 4 (concluída):** empilhamento com calibração e rejeição, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA.
+- **Melhorias maiores (2026-12-18, na `develop`):** tratamento inteligente (análise, recomendação, plate solving e cor fotométrica, IA que explica), debayer MHC, drizzle, várias noites, upload retomável, retenção dos originais, alvos personalizados, lembretes no sino, faixa do eclipse, Copiloto da noite, tour, Pergunte ao manual e ficha em PDF. Pendências em BL-011 e BL-013.
 
 ## 8. Pontos em aberto
-- Adaptador do GraXpert validado com os modelos reais, mas a IA é lenta só com CPU; o diagnóstico precisa de ajuste com sessões reais (BL-013).
+- Adaptador do GraXpert validado com os modelos reais, mas a IA é lenta só com CPU; o diagnóstico e a recomendação de tratamento precisam de ajuste com sessões reais (BL-013).
+- Lembrete por e-mail depende de SMTP (BL-011); drizzle ainda lento (~20 s por frame de 18 MP).
 - Revisão jurídica dos termos antes de abrir para outras pessoas (BL-003).

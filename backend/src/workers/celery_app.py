@@ -31,7 +31,10 @@ celery_app.conf.update(
         "src.workers.processing_tasks.analyze_frame": {"queue": "light"},
         "src.workers.processing_tasks.run_stack": {"queue": "heavy"},
         "src.workers.processing_tasks.run_copilot": {"queue": "ai"},
+        "src.workers.processing_tasks.run_analysis": {"queue": "light"},
         "src.workers.processing_tasks.clean_tmp": {"queue": "light"},
+        "src.workers.processing_tasks.apply_raw_retention": {"queue": "light"},
+        "src.workers.processing_tasks.send_event_alerts": {"queue": "light"},
     },
     task_acks_late=True,
     task_reject_on_worker_lost=True,
@@ -43,6 +46,8 @@ celery_app.conf.update(
     beat_schedule={
         "expirar-reservas-de-cota": {"task": "src.workers.tasks.expire_quota_reservations", "schedule": crontab(minute=5)},
         "limpar-rascunhos": {"task": "src.workers.processing_tasks.clean_tmp", "schedule": crontab(minute=35)},
+        "lembretes-de-eventos": {"task": "src.workers.processing_tasks.send_event_alerts", "schedule": crontab(minute="*/15")},
+        "retencao-dos-originais": {"task": "src.workers.processing_tasks.apply_raw_retention", "schedule": crontab(minute=50, hour=4)},
         "dados-de-referencia": {"task": "src.workers.tasks.ensure_reference_data", "schedule": crontab(minute=20, hour=3, day_of_month=1)},
     },
 )

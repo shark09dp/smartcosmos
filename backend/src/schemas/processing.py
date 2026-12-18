@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-FrameType = Literal["light", "dark", "flat", "bias"]
+FrameType = Literal["light", "dark", "flat", "bias", "flat_dark"]
 Decision = Literal["accept", "reject"]
 Preset = Literal["natural", "nebula", "galaxy", "milky_way"]
 ExportFormat = Literal["jpg", "png", "tiff", "fits"]
@@ -36,6 +36,17 @@ class FrameOut(BaseModel):
     suggested: str | None = None
     decision: str | None = None
     duplicate: bool = False
+    original_url: str | None = None
+    expires_at: datetime | None = None   # quando a retenção do plano apaga o original (None = guarda sempre)
+
+
+class UploadIn(BaseModel):
+    """Início de um envio retomável (em partes)."""
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0)
+    frame_type: FrameType = "light"
 
 
 class FrameUpdate(BaseModel):
@@ -63,6 +74,12 @@ class StackIn(BaseModel):
     use_darks: bool = True
     use_flats: bool = True
     use_bias: bool = True
+    use_flat_darks: bool = True
+    debayer: Literal["bilinear", "mhc"] = "mhc"
+    cosmetic: bool = True
+    drizzle: Literal[1, 2] = 1
+    pixfrac: float = Field(default=0.7, ge=0.4, le=1.0)
+    extra_session_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
 
 
 class ProcessOverrides(BaseModel):
@@ -70,7 +87,12 @@ class ProcessOverrides(BaseModel):
 
     gradient: Literal["none", "auto", "ai"] | None = None
     gradient_strength: float | None = Field(default=None, ge=0, le=1)
-    color_calibration: bool | None = None
+    color_calibration: Literal["none", "stars", "photometric"] | None = None
+    scnr: float | None = Field(default=None, ge=0, le=1)
+    deconvolution: float | None = Field(default=None, ge=0, le=1)
+    star_reduction: float | None = Field(default=None, ge=0, le=1)
+    local_contrast: float | None = Field(default=None, ge=0, le=1)
+    hdr: float | None = Field(default=None, ge=0, le=1)
     stretch: float | None = Field(default=None, ge=0, le=1)
     background_level: float | None = Field(default=None, ge=0.03, le=0.3)
     denoise: Literal["none", "wavelet", "bm3d", "ai"] | None = None
@@ -87,6 +109,16 @@ class ProcessIn(BaseModel):
     overrides: ProcessOverrides = ProcessOverrides()
     preview: bool = True
     formats: list[ExportFormat] = Field(default_factory=lambda: ["jpg", "tiff"], min_length=1, max_length=4)
+
+
+class AnalyzeIn(BaseModel):
+    """Dicas para o plate solving; vazio = alvo da sessão, cabeçalho FITS e kit."""
+    model_config = ConfigDict(extra="forbid")
+
+    target_key: str | None = Field(default=None, max_length=60)
+    ra_deg: float | None = Field(default=None, ge=0, lt=360)
+    dec_deg: float | None = Field(default=None, ge=-90, le=90)
+    scale_arcsec: float | None = Field(default=None, gt=0.05, le=600)
 
 
 class CopilotIn(BaseModel):

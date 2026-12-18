@@ -49,6 +49,10 @@ navegador ──► frontend (Next.js, :3030)
 - **Frames:** `astro_frames` (arquivo enviado a uma sessão; tipo, caminho relativo no volume, sha256 único por sessão, EXIF, métricas e decisão da pessoa).
 - **Processamento:** `processing_jobs` (empilhamento, prévia e versão final do tratamento, Copiloto; parâmetros, resultado, reservas de cota e o job de origem).
 
+### Tabelas (melhorias de 2026-12-18)
+- **Céu:** `custom_targets` (alvos por RA/Dec do usuário, chave `custom:<id>`), `event_alerts` (lembrete por evento, antecedência e quando foi avisado) e `notifications` (avisos do sino).
+- **Ajuda:** `help_guide_views` (só o id do guia e a origem: F1, página, pergunta).
+
 Os tutoriais ficam no frontend (`content/tutorials`), versionados com o código.
 
 ### Processamento (Fases 3 e 4)
@@ -57,12 +61,17 @@ upload cru (streaming) ─► volume ─► analyze_frame (light): EXIF, estrela
                                          │
              diagnóstico determinístico (API, services/frames/diagnosis.py): nota, avisos, sugestão
                                          │
-POST /stack ─► run_stack (heavy): masters ─► calibração no Bayer ─► debayer ─► alinhamento ─► integração (2 passadas)
-                                         │                                      stack.fits + before.jpg
-POST /process ─► run_process (prévia na light, final na heavy): gradiente ─► cor ─► stretch ─► ruído ─► exportação
+POST /stack ─► run_stack (heavy): masters (+flat-darks) ─► calibração no Bayer por noite ─► pixels quentes ─► debayer MHC
+               ─► alinhamento ─► integração com rejeição (ou drizzle 2x) ─► stack.fits + before.jpg ─► análise da imagem
+               (analysis.py) ─► plate solving com dica (astrometry.py, Gaia via VizieR) ─► astrometry.json
+GET /advice ─► treatment_advisor (API, determinístico): problemas + parâmetros recomendados ─► "Aplicar" na tela
+POST /advice/ai ─► run_copilot (ai): explica, não decide
+POST /process ─► run_process (prévia na light, final na heavy): gradiente ─► cor (estrelas ou fotométrica) ─► deconvolução
+               ─► stretch ─► ruído ─► redução de estrelas ─► HDR ─► contraste local ─► contraste/saturação ─► SCNR ─► exportação
 POST /copilot ─► run_copilot (ai): só os fatos (services/copilot.py) ─► texto marcado como IA
 ```
-- **Upload:** corpo cru (sem multipart), gravado em blocos de 1 MB; cota reservada pelo `Content-Length` e confirmada pelo tamanho real; arquivo repetido na sessão (mesmo sha256) não duplica.
+- **Upload:** corpo cru (sem multipart), gravado em blocos de 1 MB; cota reservada pelo `Content-Length` e confirmada pelo tamanho real; arquivo repetido na sessão (mesmo sha256) não duplica. O envio em partes (`/uploads`, 8 MB por parte) retoma do ponto onde parou por até 24 h.
+- **Retenção:** beat diário (`apply_raw_retention`) apaga o original dos frames mais velhos que `retention_days_raw` em sessões já empilhadas; o frame vira `archived` e um aviso vai para o sino.
 - **Imagens no navegador:** links assinados `/files/<token>` (JWT curto, só o dono), porque `<img>` não manda o token.
 - **Progresso e cancelamento:** no Redis (`job:<id>`); a tela atualiza a cada 3 s enquanto há algo rodando.
 - **Cotas:** armazenamento (frames e saídas), `full_stacks` por empilhamento, `max_lights_per_stack` (usa os de melhor nota), `max_export_px` na versão final e `ai_reports` no Copiloto.
@@ -76,6 +85,7 @@ POST /copilot ─► run_copilot (ai): só os fatos (services/copilot.py) ─►
   - circunstâncias locais de cada evento.
 - **Eventos:** são gerados pelo worker `light` (`generate_events`) e guardados em `astro_events`. Se o ano pedido ainda não existe, a API enfileira a geração e responde `generating: true`, e a tela consulta de novo. Ao subir, o worker roda `ensure_reference_data` (ano atual e o seguinte, mais as cidades); o beat repete todo dia 1.
 - **Previsão do tempo:** MET Norway, com cache no Redis até o `Expires` da resposta.
+- **Lembretes e eclipses:** o beat roda `send_event_alerts` a cada 15 min (avisos no sino); `events.solar_eclipse_path` calcula a faixa de totalidade/anel na hora em que o mapa é aberto.
 - **Planejador:** `services/planner.py` sugere modo, exposição (NPF no tripé fixo), ISO, nº de lights, calibração e checklist a partir do perfil da noite e do kit.
 
 ### Autenticação

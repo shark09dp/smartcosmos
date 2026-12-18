@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ProviderName = Literal["gemini", "anthropic"]
-TaskName = Literal["copilot_report", "frame_tips", "session_advice"]
+TaskName = Literal["copilot_report", "frame_tips", "session_advice", "treatment_advice", "help_answer"]
 
 
 class AdminUserOut(BaseModel):

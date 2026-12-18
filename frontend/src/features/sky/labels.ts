@@ -38,7 +38,7 @@ export const MODE: Record<Recommendation["mode"], { label: string; icon: LucideI
   planet: { label: "Planeta", icon: Orbit },
 };
 
-export const DIFFICULTY: Record<string, string> = { iniciante: "Iniciante", intermediario: "Intermediário", avancado: "Avançado" };
+export const DIFFICULTY: Record<string, string> = { iniciante: "Iniciante", intermediario: "Intermediário", avancado: "Avançado", personalizado: "Meu alvo" };
 
 export const STATUS: Record<string, { label: string; tone: Tone }> = {
   planned: { label: "Planejada", tone: "info" },

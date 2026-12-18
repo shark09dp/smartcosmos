@@ -2,11 +2,12 @@
 
 /** Escolhas do planejador: data, local, kit e alvo. "Sugerir alvos" ordena o catálogo pelas horas úteis da noite. */
 import { useState } from "react";
-import { Wand2 } from "lucide-react";
+import { Crosshair, Wand2 } from "lucide-react";
 import { Button, Card, Field, Input, Select, SlideOverDrawer, SkeletonCard, StatusBadge } from "@/src/components/ui";
 import { ApiError, api } from "@/src/services/http";
 import type { Rig, SkyLocation, Target, TargetRank } from "@/src/services/types";
 import { hours, localTime } from "@/src/utils/format";
+import { CustomTargetsDrawer } from "./CustomTargets";
 import { DIFFICULTY } from "./labels";
 
 export interface PlannerChoice {
@@ -25,7 +26,7 @@ const GROUPS: { label: string; kinds: string[] }[] = [
 ];
 
 export function PlannerForm({
-  value, onChange, locations, rigs, targets, onSubmit, loading,
+  value, onChange, locations, rigs, targets, onSubmit, loading, onTargetsChanged,
 }: {
   value: PlannerChoice;
   onChange: (v: PlannerChoice) => void;
@@ -34,7 +35,9 @@ export function PlannerForm({
   targets: Target[];
   onSubmit: () => void;
   loading: boolean;
+  onTargetsChanged: (selectKey?: string) => void;
 }) {
+  const [customOpen, setCustomOpen] = useState(false);
   const [suggest, setSuggest] = useState<{ loading: boolean; items: TargetRank[] | null; error: string } | null>(null);
   const set = (k: keyof PlannerChoice) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => onChange({ ...value, [k]: e.target.value });
 
@@ -83,10 +86,21 @@ export function PlannerForm({
           <div className="flex gap-1">
             <Select value={value.targetKey} onChange={set("targetKey")} className="min-w-0 flex-1">
               <option value="">Só a noite (Lua e Via Láctea)</option>
+              {targets.some((t) => t.custom) && (
+                <optgroup label="Meus alvos">
+                  {targets
+                    .filter((t) => t.custom)
+                    .map((t) => (
+                      <option key={t.key} value={t.key}>
+                        {t.name}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
               {GROUPS.map((g) => (
                 <optgroup key={g.label} label={g.label}>
                   {targets
-                    .filter((t) => g.kinds.includes(t.kind))
+                    .filter((t) => !t.custom && g.kinds.includes(t.kind))
                     .map((t) => (
                       <option key={t.key} value={t.key}>
                         {t.name}
@@ -96,6 +110,7 @@ export function PlannerForm({
                 </optgroup>
               ))}
             </Select>
+            <Button type="button" variant="secondary" icon={Crosshair} onClick={() => setCustomOpen(true)} aria-label="Meus alvos por coordenadas (RA/Dec)" title="Meus alvos por coordenadas (RA/Dec)" />
             <Button type="button" variant="secondary" icon={Wand2} onClick={openSuggest} aria-label="Sugerir alvos para esta noite" title="Sugerir alvos para esta noite" />
           </div>
         </Field>
@@ -103,6 +118,17 @@ export function PlannerForm({
           Calcular a noite
         </Button>
       </form>
+
+      {customOpen && (
+        <CustomTargetsDrawer
+          targets={targets}
+          onClose={() => setCustomOpen(false)}
+          onChanged={(key) => {
+            onTargetsChanged(key);
+            if (key) setCustomOpen(false);
+          }}
+        />
+      )}
 
       {suggest && (
         <SlideOverDrawer open onClose={() => setSuggest(null)} title="Melhores alvos desta noite" wide>

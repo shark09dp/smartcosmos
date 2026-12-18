@@ -13,6 +13,7 @@ const blocks: HelpBlock[] = [
     ],
   },
   { type: "callout", kind: "tip", text: "O botão de varinha, ao lado do alvo, ordena todo o catálogo pelas horas úteis da noite: ótimo para descobrir o que fotografar." },
+  { type: "callout", kind: "info", title: "Alvo fora do catálogo", text: "O botão de mira, ao lado do alvo, abre **Meus alvos**: cadastre qualquer objeto pelas coordenadas (RA e Dec), como um cometa ou uma galáxia fraca. Ele entra na lista de alvos, nas sugestões da noite e no plate solving do tratamento." },
   { type: "p", text: "Gostou do plano? **Salvar como sessão** guarda tudo, cria o checklist e prepara a ficha de campo." },
 ];
 

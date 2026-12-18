@@ -44,7 +44,7 @@ def _uniq(values) -> list:
 
 def judge_lights(lights: list[dict]) -> tuple[dict[str, dict], dict]:
     """Avalia os lights já medidos. Devolve {id: {score, flags, suggested}} e as medianas."""
-    measured = [f for f in lights if f.get("status") == "ready" and f.get("metrics")]
+    measured = [f for f in lights if f.get("status") in ("ready", "archived") and f.get("metrics")]
     m = {
         "hfr_px": _med([f["metrics"].get("hfr_px") for f in measured]),
         "stars": _med([f["metrics"].get("stars") for f in measured]),
@@ -95,7 +95,7 @@ def final_decision(frame: dict, judged: dict | None) -> str | None:
 def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
     """`frames`: dicts com id, frame_type, status, exif, metrics, user_decision. `plan`: retrato do planejador (Fase 2)."""
     plan = plan or {}
-    by_type = {t: [f for f in frames if f["frame_type"] == t] for t in ("light", "dark", "flat", "bias")}
+    by_type = {t: [f for f in frames if f["frame_type"] == t] for t in ("light", "dark", "flat", "bias", "flat_dark")}
     lights = by_type["light"]
     judged, medians = judge_lights(lights)
 
@@ -106,7 +106,7 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
             "score": j["score"] if j else None,
             "flags": j["flags"] if j else [],
             "suggested": j["suggested"] if j else None,
-            "decision": final_decision(f, j) if f["frame_type"] == "light" else ("accept" if f.get("status") == "ready" else None),
+            "decision": final_decision(f, j) if f["frame_type"] == "light" else ("accept" if f.get("status") in ("ready", "archived") else None),
         }
 
     accepted = [f for f in lights if per_frame[str(f["id"])]["decision"] == "accept"]
@@ -182,8 +182,8 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
         if lvl is not None and not FLAT_LOW <= lvl <= FLAT_HIGH:
             add("flat_level", "warning", "Flats escuros ou claros demais",
                 f"Nível médio de {lvl * 100:.0f}% da saturação. O ideal é entre 30% e 60%: ajuste a exposição (ou use o modo Av da câmera).")
-    if flats and not bias and not by_type["dark"]:
-        add("no_bias", "info", "Sem bias", "Os bias (exposição mais rápida, tampa fechada) melhoram a calibração dos flats. Sem eles, usamos uma estimativa do nível de preto.")
+    if flats and not bias and not by_type["dark"] and not by_type["flat_dark"]:
+        add("no_bias", "info", "Sem bias", "Os bias (exposição mais rápida, tampa fechada) ou flat-darks (mesma exposição dos flats, tampa fechada) melhoram a calibração dos flats. Sem eles, usamos uma estimativa do nível de preto.")
 
     findings.sort(key=lambda x: SEV_ORDER[x["severity"]])
     return {

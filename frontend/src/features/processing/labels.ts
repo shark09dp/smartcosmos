@@ -6,15 +6,17 @@ export const FRAME_TYPES: { key: FrameType; label: string; hint: string }[] = [
   { key: "dark", label: "Darks", hint: "Mesma exposição, ISO e temperatura, com a tampa." },
   { key: "flat", label: "Flats", hint: "Tela branca uniforme, sem mexer no foco." },
   { key: "bias", label: "Bias", hint: "Exposição mais rápida possível, com a tampa." },
+  { key: "flat_dark", label: "Flat-darks", hint: "Mesma exposição dos flats, com a tampa (no lugar do bias para os flats)." },
 ];
 
-export const FRAME_TYPE_LABEL: Record<FrameType, string> = { light: "Light", dark: "Dark", flat: "Flat", bias: "Bias" };
+export const FRAME_TYPE_LABEL: Record<FrameType, string> = { light: "Light", dark: "Dark", flat: "Flat", bias: "Bias", flat_dark: "Flat-dark" };
 
 export const FRAME_STATUS: Record<string, { label: string; tone: Tone }> = {
   uploaded: { label: "Na fila", tone: "neutral" },
   analyzing: { label: "Analisando", tone: "info" },
   ready: { label: "Pronto", tone: "success" },
   failed: { label: "Ilegível", tone: "danger" },
+  archived: { label: "Original apagado", tone: "neutral" },
 };
 
 export const SEVERITY_TONE: Record<Severity, Tone> = { danger: "danger", warning: "warning", info: "info" };
@@ -32,6 +34,26 @@ export const JOB_KIND: Record<JobKind, string> = {
   process_preview: "Prévia do tratamento",
   process: "Versão final",
   copilot: "Relatório do Copiloto",
+  analysis: "Análise da imagem",
+  treatment_ai: "Explicação do tratamento",
+  night_copilot: "Copiloto da noite",
+};
+
+export const PROBLEM_TONE: Record<string, Tone> = { danger: "danger", warning: "warning", info: "info", success: "success" };
+
+/** Nome legível de cada parâmetro do tratamento (motivos da recomendação). */
+export const PARAM_LABEL: Record<string, string> = {
+  preset: "Preset",
+  gradient: "Gradiente",
+  gradient_strength: "Força do gradiente",
+  color_calibration: "Calibração de cor",
+  scnr: "Remoção do verde (SCNR)",
+  deconvolution: "Deconvolução",
+  denoise: "Método de redução de ruído",
+  denoise_strength: "Força da redução de ruído",
+  star_reduction: "Redução de estrelas",
+  hdr: "HDR (núcleos)",
+  local_contrast: "Contraste local",
 };
 
 export const FORMAT_LABEL: Record<string, string> = {

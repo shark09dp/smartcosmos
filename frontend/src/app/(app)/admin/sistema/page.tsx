@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Activity, CalendarDays, Database, MapPin, RadioTower, Send } from "lucide-react";
 import { Button, Card, DataTable, ErrorState, KpiCard, PageHeader, SkeletonCard, StatusBadge, useToast } from "@/src/components/ui";
+import { HelpStatsCard } from "@/src/features/admin-ai/HelpStatsCard";
 import { useLoad } from "@/src/hooks/useLoad";
 import { ApiError, api } from "@/src/services/http";
 
@@ -158,6 +159,7 @@ export default function AdminSistemaPage() {
               </div>
             )}
           </Card>
+          <HelpStatsCard />
         </div>
       )}
     </>

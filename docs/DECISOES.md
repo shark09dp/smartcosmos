@@ -81,3 +81,14 @@ Decisões de arquitetura e de licenciamento já tomadas. Cada entrada diz o que 
   - os frames alinhados vão para um cubo float16 em disco e são integrados por blocos de linhas, o que limita a memória;
   - a rejeição usa mediana e MAD, porque com poucos frames o sigma-clipping por média e desvio não consegue rejeitar o satélite;
   - o ganho de ruído é medido pela diferença entre pixels vizinhos, que não se confunde com o gradiente do céu.
+
+## D-010 — Tratamento inteligente, astrometria e melhorias do BL-007/010/011/013 (2026-12-18)
+- **Quem decide o tratamento:** regras determinísticas (`services/treatment_advisor.py`) a partir das medidas da imagem empilhada. A IA (tarefa `treatment_advice`) só explica os problemas e os valores escolhidos; não muda parâmetro. Regra 12 do CLAUDE.md.
+- **Base de conhecimento** (`services/treatment_knowledge.py`): resumo nosso, com as nossas palavras, das fontes listadas em `FONTES`: documentação e artigo do Siril (Richard et al. 2024), Cardiel et al. 2021 (Gaia RGB), Fruchter & Hook 2002 (drizzle), Richardson 1972 e Lucy 1974 (deconvolução) e guias de defeitos comuns (wiki do r/astrophotography, BAA, Sky at Night). Vai no prompt só o trecho dos problemas detectados. Não há busca na web em tempo real: o conteúdo é revisado e versionado no repositório.
+- **Plate solving e PCC:** só as coordenadas do centro da foto (e o raio) vão ao VizieR, catálogo II/374 (fotometria RGB sintética de estrelas Gaia, Cardiel et al. 2021). Foto, local e nomes de arquivo nunca saem. Sem internet ou sem solução, a cor cai para a calibração pelas estrelas. Créditos da ESA/Gaia e do CDS/VizieR em `/creditos`.
+- **Empilhamento:** debayer Malvar-He-Cutler (implementação nossa do artigo de 2004), correção cosmética antes do alinhamento, flat-darks, drizzle 2x (Bayer drizzle, gota quadrada com `pixfrac`) e várias noites com calibração por noite.
+- **Retenção dos originais:** só em sessão com empilhamento pronto; o frame vira `archived`, a cota volta e um aviso vai para o sino.
+- **Notificações:** no app (sino) e no navegador. E-mail fica para quando houver SMTP (BL-011).
+- **Faixa do eclipse:** cálculo nosso a partir das efemérides DE421 (Terra esférica); o mapa usa os continentes da Natural Earth (domínio público). Marcado como aproximado na tela.
+- **Copiloto da noite e Pergunte ao manual:** seguem a D-006. O Copiloto recebe só o plano (sem coordenadas nem nome do local). O manual recebe só a pergunta e o texto público dos guias.
+- **ReportLab** (BSD, com Pillow e charset-normalizer) entra no `requirements.txt` da API para a ficha de campo em PDF. Aprovado no pedido de 2026-12-18 ("implemente todas essas melhorias").

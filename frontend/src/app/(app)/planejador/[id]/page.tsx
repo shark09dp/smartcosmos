@@ -8,6 +8,7 @@ import {
   Banner, Button, ButtonLink, Card, ErrorState, Field, PageHeader, Select, SkeletonCard, Textarea, useConfirm, useToast,
 } from "@/src/components/ui";
 import { NightChart } from "@/src/features/sky/NightChart";
+import { NightCopilotCard } from "@/src/features/sky/NightCopilotCard";
 import { NightOverview } from "@/src/features/sky/NightOverview";
 import { RecommendationCard } from "@/src/features/sky/RecommendationCard";
 import { WeatherCard } from "@/src/features/sky/WeatherCard";
@@ -122,6 +123,7 @@ export default function SessaoPage({ params }: { params: Promise<{ id: string }>
           <p className="pb-2 text-xs text-ink-faint">Plano calculado em {formatDateTime(s.plan.computed_at)}</p>
         </div>
         <NightOverview profile={profile} />
+        <NightCopilotCard sessionId={s.id} />
         <Card>
           <h3 className="mb-3 text-sm font-semibold text-ink">Altura no céu ao longo da noite</h3>
           {night.error ? (

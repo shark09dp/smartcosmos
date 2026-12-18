@@ -18,6 +18,7 @@ from ..core.config import settings
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.user import User
 from ..services import jobs, storage
+from ..services.treatment_knowledge import TREATMENT_SYSTEM
 from .celery_app import celery_app
 
 log = logging.getLogger(__name__)
@@ -40,7 +41,8 @@ def _db(fn):
 
 # ------------------------------------------------------------------ análise de frame (fila light)
 
-TYPE_HINTS = (("dark", "dark"), ("flat", "flat"), ("bias", "bias"), ("offset", "bias"), ("light", "light"))
+TYPE_HINTS = (("darkflat", "flat_dark"), ("flatdark", "flat_dark"), ("dark flat", "flat_dark"), ("flat dark", "flat_dark"),
+              ("dark", "dark"), ("flat", "flat"), ("bias", "bias"), ("offset", "bias"), ("light", "light"))
 
 
 @celery_app.task(name="src.workers.processing_tasks.analyze_frame", time_limit=600, soft_time_limit=540)
@@ -161,7 +163,9 @@ def run_stack(job_id: str) -> str:
     job: ProcessingJob = ctx["job"]
 
     async def frames(db):
-        ids = [uuid.UUID(x) for k in ("light_ids", "dark_ids", "flat_ids", "bias_ids") for x in job.params.get(k, [])]
+        keys = ("light_ids", "dark_ids", "flat_ids", "bias_ids", "flat_dark_ids")
+        ids = [uuid.UUID(x) for k in keys for x in job.params.get(k, [])]
+        ids += [uuid.UUID(x) for g in job.params.get("groups", []) for k in keys for x in g.get(k, [])]
         rows = (await db.execute(select(AstroFrame).where(AstroFrame.id.in_(ids), AstroFrame.user_id == job.user_id))).scalars().all()
         return {str(r.id): r for r in rows}
 
@@ -172,12 +176,17 @@ def run_stack(job_id: str) -> str:
         rows = _db(frames)
         p = job.params
 
-        def paths(key):
-            return [storage.abs_path(rows[i].path) for i in p.get(key, []) if i in rows]
+        def paths(src, key):
+            return [storage.abs_path(rows[i].path) for i in src.get(key, []) if i in rows]
 
         lights = [(i, storage.abs_path(rows[i].path)) for i in p["light_ids"] if i in rows]
-        inp = st.StackInputs(lights=lights, darks=paths("dark_ids"), flats=paths("flat_ids"), bias=paths("bias_ids"),
-                             sigma_low=p.get("sigma_low", 3.0), sigma_high=p.get("sigma_high", 3.0), rejection=p.get("rejection", True))
+        extra = [st.CalibrationSet(paths(g, "dark_ids"), paths(g, "flat_ids"), paths(g, "bias_ids"), paths(g, "flat_dark_ids"))
+                 for g in p.get("groups", [])]
+        light_group = {i: n + 1 for n, g in enumerate(p.get("groups", [])) for i in g.get("light_ids", [])}
+        inp = st.StackInputs(lights=lights, darks=paths(p, "dark_ids"), flats=paths(p, "flat_ids"), bias=paths(p, "bias_ids"),
+                             flat_darks=paths(p, "flat_dark_ids"), sigma_low=p.get("sigma_low", 3.0), sigma_high=p.get("sigma_high", 3.0),
+                             rejection=p.get("rejection", True), debayer=p.get("debayer", "bilinear"), cosmetic=p.get("cosmetic", False),
+                             drizzle=int(p.get("drizzle", 1)), pixfrac=float(p.get("pixfrac", 0.7)), extra_sets=extra, light_group=light_group)
         progress = jobs.ProgressReporter(jid)
         out = st.stack(inp, storage.tmp_dir(jid), progress)
         progress("Gravando o resultado", 0.98)
@@ -193,9 +202,95 @@ def run_stack(job_id: str) -> str:
             **out, "integration_s": integration, "width": w, "height": h, "channels": c,
             "files": {"fits": f"{rel}/stack.fits", "before": f"{rel}/before.jpg", "thumb": f"{rel}/thumb.jpg"},
         }
+        progress("Analisando a imagem para o tratamento", 0.99)
+        try:
+            hints = dict(p.get("hints") or {})
+            if int(p.get("drizzle", 1)) > 1 and hints.get("scale_arcsec"):
+                hints["scale_arcsec"] = hints["scale_arcsec"] / int(p["drizzle"])
+            result["analysis"] = _analysis(img, hints, rel)
+        except Exception:  # a análise nunca derruba um empilhamento pronto
+            log.exception("análise do empilhamento %s", job_id)
+            result["analysis_error"] = "Não foi possível analisar a imagem; peça a análise de novo na aba Tratar."
         _finish(jid, result, rel)
 
     return _guard(jid, body)
+
+
+# ------------------------------------------------------------------ análise do empilhamento (tratamento inteligente)
+
+def _analysis(img, hints: dict, rel: str) -> dict:
+    """Medidas + plate solving (se houver centro e escala) + estrelas do catálogo Gaia para a calibração fotométrica."""
+    import json
+
+    import numpy as np
+
+    from ..services.imaging import analysis as an
+    from ..services.imaging import astrometry
+
+    scale = hints.get("scale_arcsec")
+    out = an.analyze(img, scale)
+    out["hints"] = hints
+    h, w = img.shape[:2]
+    if hints.get("ra_deg") is None or not scale:
+        out["astrometry"] = {"error": "Sem centro aproximado (alvo da sessão) ou sem escala (câmera e focal do kit): sem plate solving."}
+        return out
+    try:
+        half_diag = 0.5 * float(np.hypot(w, h)) * scale / 3600
+        catalog = astrometry.query_gaia_rgb(hints["ra_deg"], hints["dec_deg"], half_diag * 1.25, max_rows=1500, max_mag=15.5)
+        sol = astrometry.solve(img.mean(axis=2), hints["ra_deg"], hints["dec_deg"], scale, catalog=catalog)
+    except astrometry.AstrometryError as exc:
+        out["astrometry"] = {"error": str(exc)}
+        return out
+    summary = sol["summary"]
+    path = f"{rel}/astrometry.json"
+    storage.ensure_parent(path).write_text(json.dumps({
+        "header": sol["header"], "width": w, "height": h,
+        "catalog": [[round(float(r["ra"]), 7), round(float(r["dec"]), 7), float(r["b"]), float(r["g"]), float(r["r"])] for r in catalog],
+    }), encoding="utf-8")
+    out["astrometry"] = {"summary": summary, "file": path}
+    out["scale_arcsec"] = summary["scale_arcsec"]
+    out["fov_deg"] = summary["fov_deg"]
+    if out["stars"].get("fwhm_px"):
+        out["stars"]["fwhm_arcsec"] = round(out["stars"]["fwhm_px"] * summary["scale_arcsec"], 2)
+    return out
+
+
+@celery_app.task(name="src.workers.processing_tasks.run_analysis", time_limit=1800, soft_time_limit=1740)
+def run_analysis(job_id: str) -> str:
+    jid = uuid.UUID(job_id)
+    ctx = _start(jid)
+    if ctx is None:
+        return "skipped"
+    job: ProcessingJob = ctx["job"]
+    source: ProcessingJob | None = ctx["source"]
+
+    def body():
+        from ..services.imaging import stack as st
+
+        if source is None or source.status != "done" or "fits" not in (source.result.get("files") or {}):
+            raise st.StackError("O empilhamento de origem não está disponível.")
+        progress = jobs.ProgressReporter(jid)
+        progress("Abrindo o empilhamento", 0.05)
+        img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
+        progress("Medindo e resolvendo a posição no céu", 0.3)
+        rel = storage.job_rel(job.user_id, job.session_id, jid)
+        result = {"analysis": _analysis(img, job.params.get("hints") or {}, rel)}
+        _finish(jid, result, rel)
+
+    return _guard(jid, body)
+
+
+def _astrometry_context(params: dict, width: int) -> dict:
+    import json
+
+    path = params.get("astrometry_file")
+    if not path:
+        return {}
+    try:
+        data = json.loads(storage.abs_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {"astrometry": {"header": data["header"], "catalog": data["catalog"]}, "factor": width / max(int(data["width"]), 1)}
 
 
 # ------------------------------------------------------------------ tratamento (preview na light, final na heavy)
@@ -220,9 +315,13 @@ def run_process(job_id: str) -> str:
         progress("Abrindo o empilhamento", 0.02)
         img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
         preview = job.kind == "process_preview"
+        full_width = img.shape[1]
         if preview:
             img = pr.downscale(img, stretch.PREVIEW_SIDE)
-        final, report = pr.run(img, job.params["params"], progress)
+        context = _astrometry_context(job.params, img.shape[1])
+        if context and context["factor"] != 1.0 and full_width != img.shape[1]:
+            context["factor"] = img.shape[1] / full_width
+        final, report = pr.run(img, job.params["params"], progress, context)
         rel = storage.job_rel(job.user_id, job.session_id, jid)
         files = {}
         progress("Gravando", 0.96)
@@ -266,7 +365,11 @@ def run_copilot(job_id: str) -> str:
 
         user = await db.get(User, job.user_id)
         try:
-            res = await generate_for_task(db, user, "copilot_report", system=COPILOT_SYSTEM, prompt=job.params["prompt"])
+            task = job.params.get("ai_task", "copilot_report")
+            from ..services.night_copilot import NIGHT_SYSTEM
+
+            system = {"treatment_advice": TREATMENT_SYSTEM, "session_advice": NIGHT_SYSTEM}.get(task, COPILOT_SYSTEM)
+            res = await generate_for_task(db, user, task, system=system, prompt=job.params["prompt"])
         except AIUnavailable as exc:
             await db.commit()  # o registro de uso com erro fica
             await jobs.fail(db, jid, str(exc))
@@ -283,6 +386,27 @@ def run_copilot(job_id: str) -> str:
         return "failed"
 
 
+# ------------------------------------------------------------------ retenção dos originais (beat, diário)
+
+@celery_app.task(name="src.workers.processing_tasks.apply_raw_retention")
+def apply_raw_retention() -> int:
+    """Apaga o ORIGINAL dos frames mais velhos que `retention_days_raw` do plano, só em sessões que já têm um
+    empilhamento pronto. Miniatura, prévia, métricas, empilhamentos e tratamentos ficam. A tela avisa antes
+    (`expires_at` em cada frame)."""
+    from ..services.retention import archive_expired
+
+    return _db(archive_expired)
+
+
+# ------------------------------------------------------------------ lembretes de eventos (beat, de 15 em 15 min)
+
+@celery_app.task(name="src.workers.processing_tasks.send_event_alerts")
+def send_event_alerts() -> int:
+    from ..services.notifications import send_due_alerts
+
+    return _db(send_due_alerts)
+
+
 # ------------------------------------------------------------------ limpeza (beat)
 
 @celery_app.task(name="src.workers.processing_tasks.clean_tmp")
@@ -294,10 +418,11 @@ def clean_tmp(max_age_hours: int = 12) -> int:
     if not base.exists():
         return 0
     limit = time.time() - max_age_hours * 3600
+    upload_limit = time.time() - 24 * 3600  # envio retomável: 24 h para continuar
     removed = 0
     for p in base.iterdir():
         try:
-            if p.stat().st_mtime < limit:
+            if p.stat().st_mtime < (upload_limit if p.name.startswith("up-") else limit):
                 shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
                 removed += 1
         except OSError:
