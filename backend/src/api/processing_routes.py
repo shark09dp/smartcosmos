@@ -21,7 +21,7 @@ from ..core.license_mode import noncommercial_allowed
 from ..models.plan import Plan
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.sky import ImagingSession
-from ..schemas.processing import AnalyzeIn, CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn
+from ..schemas.processing import AnalyzeIn, CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn, UploadIn
 from ..services import copilot, jobs, quota_service, storage, treatment_advisor, treatment_knowledge
 from ..services.astro.catalog import TARGETS_BY_KEY
 from ..services.frames import diagnosis as diag
@@ -124,8 +124,14 @@ async def _session_frames(db, session_id: uuid.UUID) -> list[AstroFrame]:
     return list((await db.execute(q)).scalars().all())
 
 
-def _frame_out(f: AstroFrame, judged: dict | None) -> FrameOut:
+def _frame_out(f: AstroFrame, judged: dict | None, retention_days: int | None = None) -> FrameOut:
+    from datetime import timedelta
+
     out = FrameOut.model_validate(f)
+    if f.status != "archived":
+        out.original_url = "/files/" + storage.sign(f.user_id, f.path, f.filename)
+        if retention_days and f.created_at:
+            out.expires_at = f.created_at + timedelta(days=retention_days)
     if f.has_preview:
         out.thumb_url = "/files/" + storage.sign(f.user_id, storage.thumb_rel(f.user_id, f.session_id, f.id))
         out.preview_url = "/files/" + storage.sign(f.user_id, storage.preview_rel(f.user_id, f.session_id, f.id))
@@ -139,7 +145,8 @@ async def list_frames(session_id: uuid.UUID, user: CurrentUser, db: DB):
     s = await _own_session(db, user, session_id)
     frames = await _session_frames(db, s.id)
     d = diag.diagnose([_frame_dict(f) for f in frames], s.plan)
-    return [_frame_out(f, d["frames"].get(str(f.id))) for f in frames]
+    retention = await db.scalar(select(Plan.retention_days_raw).where(Plan.id == user.plan_id))
+    return [_frame_out(f, d["frames"].get(str(f.id)), retention) for f in frames]
 
 
 @router.post("/sessions/{session_id}/frames", response_model=FrameOut, status_code=status.HTTP_201_CREATED)
@@ -190,9 +197,15 @@ async def upload_frame(
         await db.commit()
         raise
 
-    digest = sha.hexdigest()
+    return await _store_upload(db, user, s, tmp, name, ext, size, sha.hexdigest(), frame_type, res.id, response)
+
+
+async def _store_upload(db, user, s: ImagingSession, tmp: Path, name: str, ext: str, size: int, digest: str, frame_type: str,
+                        reservation_id: uuid.UUID, response: Response) -> FrameOut:
+    """Arquivo completo no rascunho: vira frame (ou devolve o que já existia com o mesmo conteúdo) e confirma a cota."""
     existing = await db.scalar(select(AstroFrame).where(AstroFrame.session_id == s.id, AstroFrame.sha256 == digest))
     if existing is None:
+        fid = uuid.uuid4()
         rel = storage.frame_rel(user.id, s.id, fid, ext)
         dest = storage.ensure_parent(rel)
         os.replace(tmp, dest)
@@ -200,7 +213,7 @@ async def upload_frame(
                            size_bytes=size, sha256=digest, status="uploaded")
         db.add(frame)
         try:
-            await quota_service.commit(db, user, res.id, size)
+            await quota_service.commit(db, user, reservation_id, size)
             await db.commit()
         except IntegrityError:  # o mesmo arquivo chegou em paralelo
             await db.rollback()
@@ -208,14 +221,126 @@ async def upload_frame(
             existing = await db.scalar(select(AstroFrame).where(AstroFrame.session_id == s.id, AstroFrame.sha256 == digest))
         else:
             await jobs.enqueue("analyze", frame.id)
+            response.status_code = status.HTTP_201_CREATED
             return _frame_out(frame, None)
     tmp.unlink(missing_ok=True)
-    await quota_service.release(db, user, res.id)
+    await quota_service.release(db, user, reservation_id)
     await db.commit()
     response.status_code = status.HTTP_200_OK
     out = _frame_out(existing, None)
     out.duplicate = True
     return out
+
+
+# ---------------------------------------------------------------- envio retomável (em partes)
+
+UPLOAD_PART_MAX = 32 * 1024 * 1024
+UPLOAD_PART_SUGGESTED = 8 * 1024 * 1024
+UPLOAD_TTL_MINUTES = 26 * 60  # o rascunho some em 24 h (clean_tmp); a reserva de cota vence logo depois
+
+
+def _upload_paths(upload_id: uuid.UUID) -> tuple[Path, Path]:
+    base = storage.root() / "tmp"
+    return base / f"up-{upload_id}.json", base / f"up-{upload_id}.part"
+
+
+def _load_upload(user, upload_id: uuid.UUID) -> dict:
+    import json
+
+    meta_path, part = _upload_paths(upload_id)
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Envio não encontrado (pode ter expirado). Envie o arquivo de novo.")
+    if meta.get("user_id") != str(user.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Envio não encontrado (pode ter expirado). Envie o arquivo de novo.")
+    meta["offset"] = part.stat().st_size if part.exists() else 0
+    return meta
+
+
+def _upload_state(upload_id: uuid.UUID, meta: dict) -> dict:
+    return {"id": str(upload_id), "filename": meta["filename"], "size": meta["size"], "offset": meta["offset"], "part_bytes": UPLOAD_PART_SUGGESTED}
+
+
+@router.post("/sessions/{session_id}/uploads", status_code=status.HTTP_201_CREATED)
+async def start_upload(session_id: uuid.UUID, data: UploadIn, user: CurrentUser, db: DB):
+    """Começa um envio em partes: reserva a cota do arquivo inteiro; as partes chegam por PUT /uploads/{id}."""
+    import json
+    from datetime import datetime, timezone
+
+    s = await _own_session(db, user, session_id)
+    name = Path(data.filename.replace("\\", "/")).name.strip()[:255]
+    ext = ext_of(name)
+    if not name or family(ext) is None:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Formato não suportado ({ext or 'sem extensão'}). Envie RAW da câmera, FITS, TIFF ou JPG.")
+    if data.size > settings.MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Arquivo maior que {settings.MAX_UPLOAD_MB} MB.")
+    try:
+        res = await quota_service.reserve(db, user, "storage_bytes", data.size, ttl_minutes=UPLOAD_TTL_MINUTES)
+    except quota_service.QuotaExceeded as exc:
+        raise _quota_error(exc)
+    await db.commit()
+    upload_id = uuid.uuid4()
+    meta_path, part = _upload_paths(upload_id)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    part.touch()
+    meta = {"user_id": str(user.id), "session_id": str(s.id), "filename": name, "ext": ext, "size": data.size,
+            "frame_type": data.frame_type, "reservation_id": str(res.id), "created": datetime.now(timezone.utc).isoformat()}
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    return _upload_state(upload_id, {**meta, "offset": 0})
+
+
+@router.get("/uploads/{upload_id}")
+async def upload_status(upload_id: uuid.UUID, user: CurrentUser):
+    return _upload_state(upload_id, _load_upload(user, upload_id))
+
+
+@router.put("/uploads/{upload_id}")
+async def upload_part(upload_id: uuid.UUID, request: Request, response: Response, user: CurrentUser, db: DB,
+                      offset: Annotated[int, Query(ge=0)]):
+    """Uma parte do arquivo, crua no corpo. `offset` tem de ser o tamanho já recebido (senão 409 com o certo)."""
+    meta = _load_upload(user, upload_id)
+    if offset != meta["offset"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, {"message": "Parte fora de ordem.", "offset": meta["offset"]})
+    _, part = _upload_paths(upload_id)
+    received = 0
+    limit = min(UPLOAD_PART_MAX, meta["size"] - offset)
+    with open(part, "ab") as fh:
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > limit:
+                fh.truncate(offset)
+                raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Parte maior que o permitido ou além do tamanho do arquivo.")
+            await asyncio.to_thread(fh.write, chunk)
+    new_offset = offset + received
+    if new_offset < meta["size"]:
+        return {"done": False, "offset": new_offset}
+    # Completo: confere o conteúdo e vira frame.
+    s = await _own_session(db, user, uuid.UUID(meta["session_id"]))
+
+    def digest() -> str:
+        h = hashlib.sha256()
+        with open(part, "rb") as fh:
+            for block in iter(lambda: fh.read(CHUNK * 8), b""):
+                h.update(block)
+        return h.hexdigest()
+
+    meta_path, _ = _upload_paths(upload_id)
+    frame = await _store_upload(db, user, s, part, meta["filename"], meta["ext"], meta["size"], await asyncio.to_thread(digest),
+                                meta["frame_type"], uuid.UUID(meta["reservation_id"]), response)
+    meta_path.unlink(missing_ok=True)
+    response.status_code = status.HTTP_200_OK
+    return {"done": True, "offset": new_offset, "frame": frame.model_dump(mode="json")}
+
+
+@router.delete("/uploads/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_upload(upload_id: uuid.UUID, user: CurrentUser, db: DB):
+    meta = _load_upload(user, upload_id)
+    meta_path, part = _upload_paths(upload_id)
+    part.unlink(missing_ok=True)
+    meta_path.unlink(missing_ok=True)
+    await quota_service.release(db, user, uuid.UUID(meta["reservation_id"]))
+    await db.commit()
 
 
 async def _delete_frames(db, user, frames: list[AstroFrame]) -> None:
@@ -372,7 +497,7 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
         if d["summary"]["pending"]:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Espere a análise de todos os arquivos de \"{session.title}\" terminar antes de empilhar.")
         judged = d["frames"]
-        good = [f for f in frames if f.frame_type == "light" and judged[str(f.id)]["decision"] == "accept"]
+        good = [f for f in frames if f.frame_type == "light" and f.status == "ready" and judged[str(f.id)]["decision"] == "accept"]
         return frames, good, judged
 
     def calib_ids(frames: list[AstroFrame]) -> dict:

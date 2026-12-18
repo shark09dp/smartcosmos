@@ -364,7 +364,7 @@ export interface Frame {
   filename: string;
   ext: string;
   size_bytes: number;
-  status: "uploaded" | "analyzing" | "ready" | "failed";
+  status: "uploaded" | "analyzing" | "ready" | "failed" | "archived";
   error: string | null;
   captured_at: string | null;
   exif: { exposure_s?: number; iso?: number; gain?: number; temp_c?: number; camera?: string; width?: number; height?: number; color?: string; bayer?: string | null; filter?: string; focal_mm?: number };
@@ -379,6 +379,8 @@ export interface Frame {
   suggested: "accept" | "reject" | null;
   decision: "accept" | "reject" | null;
   duplicate: boolean;
+  original_url: string | null;
+  expires_at: string | null;
 }
 
 export interface Finding {

@@ -384,6 +384,18 @@ def run_copilot(job_id: str) -> str:
         return "failed"
 
 
+# ------------------------------------------------------------------ retenção dos originais (beat, diário)
+
+@celery_app.task(name="src.workers.processing_tasks.apply_raw_retention")
+def apply_raw_retention() -> int:
+    """Apaga o ORIGINAL dos frames mais velhos que `retention_days_raw` do plano, só em sessões que já têm um
+    empilhamento pronto. Miniatura, prévia, métricas, empilhamentos e tratamentos ficam. A tela avisa antes
+    (`expires_at` em cada frame)."""
+    from ..services.retention import archive_expired
+
+    return _db(archive_expired)
+
+
 # ------------------------------------------------------------------ limpeza (beat)
 
 @celery_app.task(name="src.workers.processing_tasks.clean_tmp")
@@ -395,10 +407,11 @@ def clean_tmp(max_age_hours: int = 12) -> int:
     if not base.exists():
         return 0
     limit = time.time() - max_age_hours * 3600
+    upload_limit = time.time() - 24 * 3600  # envio retomável: 24 h para continuar
     removed = 0
     for p in base.iterdir():
         try:
-            if p.stat().st_mtime < limit:
+            if p.stat().st_mtime < (upload_limit if p.name.startswith("up-") else limit):
                 shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
                 removed += 1
         except OSError:

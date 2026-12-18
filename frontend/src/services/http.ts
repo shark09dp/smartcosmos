@@ -95,11 +95,11 @@ export const fileUrl = (path: string | null | undefined) => (path ? `${API_URL}$
  * Envia um arquivo cru (sem multipart) com barra de progresso. XMLHttpRequest porque o fetch não informa o progresso
  * do envio. Renova a sessão e tenta uma vez de novo se o token venceu no meio de um lote grande.
  */
-export function uploadFile<T>(path: string, file: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+export function uploadFile<T>(path: string, file: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal, method: "POST" | "PUT" = "POST"): Promise<T> {
   const send = () =>
     new Promise<{ status: number; body: unknown }>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", `${API_URL}${path}`);
+      xhr.open(method, `${API_URL}${path}`);
       if (accessToken) xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
@@ -125,4 +125,66 @@ export function uploadFile<T>(path: string, file: Blob, onProgress: (fraction: n
     }
     return res.body as T;
   })();
+}
+
+
+interface UploadState {
+  id: string;
+  offset: number;
+  size: number;
+  part_bytes: number;
+}
+
+/**
+ * Envio retomável: o arquivo vai em partes (8 MB). Se a conexão cair, tenta de novo do ponto onde o servidor parou;
+ * se a página for recarregada, escolher o mesmo arquivo continua o envio (a identificação fica no navegador por 24 h).
+ */
+export async function uploadResumable<T>(sessionId: string, file: File, frameType: string, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+  const key = `sc-upload:${sessionId}:${file.name}:${file.size}:${file.lastModified}`;
+  let state: UploadState | null = null;
+  const saved = typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+  if (saved) {
+    try {
+      state = await api<UploadState>(`/uploads/${saved}`);
+    } catch {
+      state = null;
+    }
+  }
+  if (!state) {
+    state = await api<UploadState>(`/sessions/${sessionId}/uploads`, { method: "POST", body: json({ filename: file.name, size: file.size, frame_type: frameType }) });
+    window.localStorage.setItem(key, state.id);
+  }
+  const id = state.id;
+  let offset = state.offset;
+  const part = state.part_bytes || 8 * 1024 * 1024;
+  let failures = 0;
+  for (;;) {
+    if (signal?.aborted) throw new ApiError(0, "Envio cancelado.");
+    const end = Math.min(file.size, offset + part);
+    try {
+      const res = await uploadFile<{ done: boolean; offset: number; frame?: T }>(
+        `/uploads/${id}?offset=${offset}`,
+        file.slice(offset, end),
+        (f) => onProgress((offset + f * (end - offset)) / file.size),
+        signal,
+        "PUT",
+      );
+      failures = 0;
+      if (res.done) {
+        window.localStorage.removeItem(key);
+        onProgress(1);
+        return res.frame as T;
+      }
+      offset = res.offset;
+    } catch (err) {
+      if (signal?.aborted || (err instanceof ApiError && err.status >= 400 && err.status !== 409 && err.status < 500)) {
+        if (err instanceof ApiError && err.status === 404) window.localStorage.removeItem(key);
+        throw err;
+      }
+      failures += 1;
+      if (failures > 6) throw err;
+      await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * 2 ** failures)));
+      offset = (await api<UploadState>(`/uploads/${id}`)).offset; // onde o servidor realmente parou
+    }
+  }
 }

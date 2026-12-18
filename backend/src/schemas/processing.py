@@ -36,6 +36,17 @@ class FrameOut(BaseModel):
     suggested: str | None = None
     decision: str | None = None
     duplicate: bool = False
+    original_url: str | None = None
+    expires_at: datetime | None = None   # quando a retenção do plano apaga o original (None = guarda sempre)
+
+
+class UploadIn(BaseModel):
+    """Início de um envio retomável (em partes)."""
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0)
+    frame_type: FrameType = "light"
 
 
 class FrameUpdate(BaseModel):

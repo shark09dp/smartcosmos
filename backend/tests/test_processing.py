@@ -364,3 +364,67 @@ def test_diagnostico_puro_rastro_e_nuvem():
     assert d["summary"]["lights_accepted"] == 3
     assert "flat_level" in {f["code"] for f in d["findings"]}
     assert d["ready_to_stack"] is True
+
+
+# ------------------------------------------------------------------ envio retomável e retenção
+
+async def test_envio_em_partes_retoma_do_ponto_certo(world, queued):
+    s = await _session(world)
+    body = _fits(70)
+    r = await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "grande.fits", "size": len(body), "frame_type": "light"}, headers=world.ha)
+    assert r.status_code == 201, r.text
+    up = r.json()
+    assert up["offset"] == 0 and up["part_bytes"] > 0
+    half = len(body) // 2
+    r = await world.client.put(f"/uploads/{up['id']}", params={"offset": 0}, content=body[:half], headers=world.ha)
+    assert r.json() == {"done": False, "offset": half}
+    # "Caiu a conexão": o navegador pergunta onde parou e manda o resto.
+    assert (await world.client.get(f"/uploads/{up['id']}", headers=world.ha)).json()["offset"] == half
+    assert (await world.client.put(f"/uploads/{up['id']}", params={"offset": 0}, content=body[:10], headers=world.ha)).status_code == 409
+    assert (await world.client.get(f"/uploads/{up['id']}", headers=world.hb)).status_code == 404
+    r = await world.client.put(f"/uploads/{up['id']}", params={"offset": half}, content=body[half:], headers=world.ha)
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert done["done"] and done["frame"]["filename"] == "grande.fits" and not done["frame"]["duplicate"]
+    assert queued[-1] == ("analyze", (done["frame"]["id"],))
+    assert (await _usage(world, world.ha))["used"] == len(body)
+    assert (await world.client.get(f"/uploads/{up['id']}", headers=world.ha)).status_code == 404
+    # Mesmo conteúdo de novo, em partes: não duplica e devolve a cota reservada.
+    up2 = (await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "copia.fits", "size": len(body)}, headers=world.ha)).json()
+    r = await world.client.put(f"/uploads/{up2['id']}", params={"offset": 0}, content=body, headers=world.ha)
+    assert r.json()["frame"]["duplicate"] is True
+    assert (await world.db.execute(select(QuotaReservation).where(QuotaReservation.user_id == world.a.id))).scalars().all() == []
+
+
+async def test_envio_em_partes_cancelado_libera_a_cota(world, queued):
+    s = await _session(world)
+    up = (await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "x.cr2", "size": 5000}, headers=world.ha)).json()
+    assert (await world.client.delete(f"/uploads/{up['id']}", headers=world.hb)).status_code == 404
+    assert (await world.client.delete(f"/uploads/{up['id']}", headers=world.ha)).status_code == 204
+    assert (await world.db.execute(select(QuotaReservation).where(QuotaReservation.user_id == world.a.id))).scalars().all() == []
+    bad = await world.client.post(f"/sessions/{s['id']}/uploads", json={"filename": "x.exe", "size": 10}, headers=world.ha)
+    assert bad.status_code == 415
+
+
+async def test_retencao_apaga_original_so_com_empilhamento_e_avisa(world, queued):
+    from datetime import datetime, timedelta, timezone
+
+    from src.services.retention import archive_expired
+
+    s = await _session(world)
+    fid = (await _upload(world, s["id"], _fits(80), name="velho.fits")).json()["id"]
+    await _ready(world, fid)
+    frame = await world.db.get(AstroFrame, uuid.UUID(fid))
+    frames = (await world.client.get(f"/sessions/{s['id']}/frames", headers=world.ha)).json()
+    assert frames[0]["expires_at"] is not None and frames[0]["original_url"].startswith("/files/")  # plano free: 7 dias
+    later = datetime.now(timezone.utc) + timedelta(days=8)
+    assert await archive_expired(world.db, later) == 0  # sem empilhamento pronto, nada sai
+    await _done_stack(world, s["id"])
+    used_before = (await _usage(world, world.ha))["used"]
+    assert await archive_expired(world.db, later) == 1
+    await world.db.refresh(frame)
+    assert frame.status == "archived" and frame.size_bytes == 0
+    assert not storage.abs_path(frame.path).exists()
+    assert (await _usage(world, world.ha))["used"] < used_before
+    out = (await world.client.get(f"/sessions/{s['id']}/frames", headers=world.ha)).json()[0]
+    assert out["original_url"] is None and out["expires_at"] is None

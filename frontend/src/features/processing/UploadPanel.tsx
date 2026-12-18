@@ -7,7 +7,7 @@
 import { useRef, useState } from "react";
 import { CheckCircle2, Copy, UploadCloud, XCircle } from "lucide-react";
 import { Banner, Button, Card, Field, ProgressBar, Select, cn } from "@/src/components/ui";
-import { ApiError, uploadFile } from "@/src/services/http";
+import { ApiError, uploadResumable } from "@/src/services/http";
 import type { Frame, FrameType } from "@/src/services/types";
 import { formatBytes } from "@/src/utils/format";
 import { FRAME_TYPES } from "./labels";
@@ -39,8 +39,7 @@ export function UploadPanel({ sessionId, exts, maxMb, onUploaded }: { sessionId:
       const item = queue.current.shift()!;
       running.current += 1;
       patch(item.key, { state: "sending" });
-      const path = `/sessions/${sessionId}/frames?filename=${encodeURIComponent(item.file.name)}&frame_type=${item.type}`;
-      uploadFile<Frame>(path, item.file, (f) => patch(item.key, { progress: f }), abort.current?.signal)
+      uploadResumable<Frame>(sessionId, item.file, item.type, (f) => patch(item.key, { progress: f }), abort.current?.signal)
         .then((frame) => {
           patch(item.key, { state: frame.duplicate ? "duplicate" : "done", progress: 1 });
           onUploaded();

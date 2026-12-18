@@ -44,7 +44,7 @@ def _uniq(values) -> list:
 
 def judge_lights(lights: list[dict]) -> tuple[dict[str, dict], dict]:
     """Avalia os lights já medidos. Devolve {id: {score, flags, suggested}} e as medianas."""
-    measured = [f for f in lights if f.get("status") == "ready" and f.get("metrics")]
+    measured = [f for f in lights if f.get("status") in ("ready", "archived") and f.get("metrics")]
     m = {
         "hfr_px": _med([f["metrics"].get("hfr_px") for f in measured]),
         "stars": _med([f["metrics"].get("stars") for f in measured]),
@@ -106,7 +106,7 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
             "score": j["score"] if j else None,
             "flags": j["flags"] if j else [],
             "suggested": j["suggested"] if j else None,
-            "decision": final_decision(f, j) if f["frame_type"] == "light" else ("accept" if f.get("status") == "ready" else None),
+            "decision": final_decision(f, j) if f["frame_type"] == "light" else ("accept" if f.get("status") in ("ready", "archived") else None),
         }
 
     accepted = [f for f in lights if per_frame[str(f["id"])]["decision"] == "accept"]

@@ -7,7 +7,7 @@
 import { useMemo, useState } from "react";
 import { Check, ImageIcon, RotateCcw, Trash2, X } from "lucide-react";
 import {
-  Button, Checkbox, EmptyState, Modal, Photo, Select, StatusBadge, Tabs, cn, useConfirm, useToast,
+  Banner, Button, Checkbox, EmptyState, Modal, Photo, Select, StatusBadge, Tabs, cn, useConfirm, useToast,
 } from "@/src/components/ui";
 import { ApiError, api, fileUrl, json } from "@/src/services/http";
 import type { Frame, FrameType, ProcessingOptions } from "@/src/services/types";
@@ -56,7 +56,7 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
 
   const visible = useMemo(() => (filter === "all" ? frames : frames.filter((f) => f.frame_type === filter)), [frames, filter]);
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: frames.length, light: 0, dark: 0, flat: 0, bias: 0 };
+    const c: Record<string, number> = { all: frames.length, light: 0, dark: 0, flat: 0, bias: 0, flat_dark: 0 };
     frames.forEach((f) => (c[f.frame_type] += 1));
     return c;
   }, [frames]);
@@ -111,6 +111,7 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
   return (
     <div className="space-y-4">
       <UploadPanel sessionId={sessionId} exts={options.supported_exts} maxMb={options.max_upload_mb} onUploaded={refresh} />
+      <RetentionNotice frames={frames} />
 
       {frames.length === 0 ? (
         <EmptyState
@@ -215,6 +216,15 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
         {open && (
           <div className="space-y-4">
             <Photo src={fileUrl(open.preview_url)} alt={open.filename} fit="contain" className="max-h-[60vh] w-full rounded-lg" />
+            {open.status === "archived" && <Banner tone="info">{open.error}</Banner>}
+            {open.original_url && (
+              <p className="text-sm">
+                <a href={fileUrl(open.original_url) ?? undefined} className="text-accent hover:underline" download>
+                  Baixar o original
+                </a>
+                {open.expires_at && <span className="text-ink-muted"> · guardado até {formatDateTime(open.expires_at)}</span>}
+              </p>
+            )}
             {open.flags.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {open.flags.map((fl) => (
@@ -262,5 +272,19 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
         )}
       </Modal>
     </div>
+  );
+}
+
+/** Aviso da retenção do plano: originais que vão ser apagados nos próximos 7 dias (empilhamentos e tratamentos ficam). */
+function RetentionNotice({ frames }: { frames: Frame[] }) {
+  const [now] = useState(() => Date.now());
+  const soon = frames.filter((f) => f.expires_at && new Date(f.expires_at).getTime() - now < 7 * 86400000);
+  if (!soon.length) return null;
+  const first = soon.reduce((a, b) => (new Date(a.expires_at!) < new Date(b.expires_at!) ? a : b));
+  return (
+    <Banner tone="warning" title="Originais com data para sair">
+      {soon.length} original(is) desta sessão será(ão) apagado(s) a partir de {formatDateTime(first.expires_at)}, pela retenção do seu plano, se a sessão já tiver um
+      empilhamento pronto. Miniaturas, empilhamentos e tratamentos ficam. Para guardar, abra o arquivo e use &quot;Baixar o original&quot;.
+    </Banner>
   );
 }

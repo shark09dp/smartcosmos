@@ -16,6 +16,7 @@ export const FRAME_STATUS: Record<string, { label: string; tone: Tone }> = {
   analyzing: { label: "Analisando", tone: "info" },
   ready: { label: "Pronto", tone: "success" },
   failed: { label: "Ilegível", tone: "danger" },
+  archived: { label: "Original apagado", tone: "neutral" },
 };
 
 export const SEVERITY_TONE: Record<Severity, Tone> = { danger: "danger", warning: "warning", info: "info" };
