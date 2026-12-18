@@ -19,7 +19,7 @@ navegador ──► frontend (Next.js, :3030)
 ```
 
 - A API **nunca** processa imagem: cria o job, reserva a cota e devolve na hora; o worker faz o trabalho e confirma ou libera a cota.
-- Ao subir, a API roda `alembic upgrade head` e a carga idempotente (catálogo de câmeras).
+- Ao subir, a API roda `alembic upgrade head` e a carga idempotente (catálogo de equipamentos).
 
 ## Backend (`backend/src`)
 | Pasta | Papel |
@@ -35,7 +35,7 @@ navegador ──► frontend (Next.js, :3030)
 ### Tabelas (Fase 1)
 - **Usuários e sessão:** `users`, `refresh_tokens`.
 - **Planos e cotas:** `plans` (free, pro, personal), `usage_counters` (uso por período) e `quota_reservations` (reservas em andamento).
-- **Equipamentos:** `equipment_profiles` (câmera, ótica, montagem, filtro; specs em JSONB validado por tipo), `equipment_rigs` (kit) e `camera_catalog` (40 câmeras).
+- **Equipamentos:** `equipment_profiles` (câmera, ótica, montagem, filtro, ocular, acessório; specs em JSONB validado por tipo), `equipment_rigs` (kit) e `equipment_catalog` (catálogo global de todos os tipos e smart telescopes, carregado de `services/catalog/`).
 - **IA:** `ai_providers` (chave criptografada), `ai_task_routing`, `ai_usage_log` e `app_settings`.
 - **Auditoria:** `audit_log`.
 

@@ -67,6 +67,13 @@ Hoje a ficha e os tutoriais saem pelo "Imprimir / Salvar como PDF" do navegador,
 - [ ] Mais alvos no catálogo e alvo personalizado (RA/Dec digitados).
 - [ ] "Copiloto da noite": a IA reescreve o resumo da noite em linguagem mais conversada, só com os fatos calculados.
 
+### BL-012 — Catálogo e equipamentos (sugestões de 2026-12-18)
+- [ ] Calculadora: montagem altazimutal GoTo (e smart telescopes) ainda conta como "sem acompanhamento" no NPF; tratar com limite pela rotação de campo.
+- [ ] Ocular: tabela de aumento, campo real e pupila de saída por telescópio cadastrado.
+- [ ] Kit com Barlow/redutor do inventário (hoje o fator vai no campo do telescópio).
+- [ ] Smartphones: mais modelos (iPhone, Pixel) depois de conferir sensor e resolução do modo noturno; Unistellar Odyssey/Odyssey Pro (dados do sensor divergem entre fontes).
+- [ ] Sugestão de item para o catálogo direto pela tela ("meu equipamento não está na lista").
+
 ## Ideias pós-MVP
 - Plate solving e PCC (calibração de cor fotométrica).
 - Migração de armazenamento para S3/R2.

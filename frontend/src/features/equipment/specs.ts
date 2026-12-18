@@ -7,6 +7,8 @@ export const KIND_LABEL: Record<EquipmentKind, string> = {
   telescope: "Telescópio",
   mount: "Montagem",
   filter: "Filtro",
+  eyepiece: "Ocular",
+  accessory: "Acessório",
 };
 
 export type FieldDef =
@@ -41,6 +43,24 @@ export const TELESCOPE_DESIGNS = [
   { value: "other", label: "Outro" },
 ];
 
+export const ACCESSORY_TYPES = [
+  { value: "barlow", label: "Barlow (aumenta a focal)" },
+  { value: "reducer", label: "Redutor / aplanador" },
+  { value: "diagonal", label: "Diagonal" },
+  { value: "adapter", label: "Adaptador (anel T, nariz...)" },
+  { value: "focus_aid", label: "Ajuda de foco (Bahtinov...)" },
+  { value: "remote_shutter", label: "Disparador / intervalômetro" },
+  { value: "phone_adapter", label: "Suporte de smartphone" },
+  { value: "mounting", label: "Fixação (trilho, sela, cabeça)" },
+  { value: "other", label: "Outro" },
+];
+
+export const BARRELS = [
+  { value: "1.25", label: "1,25\"" },
+  { value: "2", label: "2\"" },
+  { value: "0.965", label: "0,965\" (kits antigos)" },
+];
+
 export const FIELDS: Record<EquipmentKind, FieldDef[]> = {
   camera: [
     { key: "sensor_width_mm", label: "Largura do sensor", type: "number", unit: "mm", required: true, step: "0.01" },
@@ -72,6 +92,17 @@ export const FIELDS: Record<EquipmentKind, FieldDef[]> = {
     { key: "size", label: "Tamanho / rosca", type: "text", hint: "Ex.: 77 mm, 2\", clip-in." },
     { key: "bandpass_nm", label: "Banda", type: "text", hint: "Ex.: Hα 7 nm + OIII 7 nm." },
   ],
+  eyepiece: [
+    { key: "focal_mm", label: "Distância focal", type: "number", unit: "mm", required: true, step: "0.1", hint: "Zoom: a menor focal." },
+    { key: "focal_max_mm", label: "Focal máxima (zoom)", type: "number", unit: "mm", step: "0.1" },
+    { key: "apparent_fov_deg", label: "Campo aparente", type: "number", unit: "°", step: "1", hint: "Plössl ≈ 50°; grande angular 66–82°." },
+    { key: "barrel", label: "Encaixe", type: "select", options: BARRELS, required: true },
+  ],
+  accessory: [
+    { key: "type", label: "Tipo de acessório", type: "select", options: ACCESSORY_TYPES, required: true },
+    { key: "factor", label: "Fator ótico", type: "number", unit: "x", step: "0.01", hint: "Só Barlow e redutor: 2 = Barlow 2x; 0,8 = redutor." },
+    { key: "barrel", label: "Encaixe / tamanho", type: "text", hint: "Ex.: 1,25\", 2\", M48." },
+  ],
 };
 
 /** Resumo de uma linha para listas e seletores. */
@@ -90,5 +121,15 @@ export function specSummary(kind: EquipmentKind, s: Record<string, unknown>): st
       return MOUNT_TYPES.find((t) => t.value === s.type)?.label ?? "";
     case "filter":
       return [FILTER_TYPES.find((t) => t.value === s.type)?.label, s.size].filter(Boolean).join(" · ");
+    case "eyepiece":
+      return [
+        `${n(s.focal_mm)}${s.focal_max_mm ? `–${n(s.focal_max_mm)}` : ""} mm`,
+        s.apparent_fov_deg ? `${n(s.apparent_fov_deg)}°` : "",
+        BARRELS.find((b) => b.value === s.barrel)?.label ?? "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    case "accessory":
+      return [ACCESSORY_TYPES.find((t) => t.value === s.type)?.label, s.factor ? `${n(s.factor)}x` : "", s.barrel].filter(Boolean).join(" · ");
   }
 }

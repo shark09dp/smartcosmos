@@ -24,7 +24,8 @@ export interface Usage {
   items: UsageItem[];
 }
 
-export type EquipmentKind = "camera" | "lens" | "telescope" | "mount" | "filter";
+export type EquipmentKind = "camera" | "lens" | "telescope" | "mount" | "filter" | "eyepiece" | "accessory";
+export type CatalogKind = EquipmentKind | "smart_telescope";
 
 export interface Equipment {
   id: string;
@@ -44,17 +45,16 @@ export interface Rig {
   filter_id: string | null;
 }
 
-export interface CatalogCamera {
+/** Item do catálogo global. `specs` segue o tipo; em `smart_telescope` traz `camera`, `telescope` e `mount`. */
+export interface CatalogItem {
   id: string;
+  kind: CatalogKind;
   brand: string;
   model: string;
-  category: string;
-  sensor_width_mm: number;
-  sensor_height_mm: number;
-  resolution_x: number;
-  resolution_y: number;
-  pixel_size_um: number;
-  cfa_pattern: string | null;
+  category: string | null;
+  year: number | null;
+  specs: Record<string, unknown>;
+  notes: string | null;
 }
 
 export interface ExposureReport {

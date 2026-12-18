@@ -1,5 +1,36 @@
 # Changelog técnico
 
+## [2026-12-18] Catálogo de equipamentos para todos os tipos, oculares, acessórios e smart telescopes
+
+**Objetivo:** cadastrar qualquer equipamento escolhendo no catálogo, inclusive os antigos e de entrada (ex.: Canon Rebel T3i), e registrar o que vai na maleta (oculares, Barlow, adaptadores, intervalômetro).
+
+**Arquivos:**
+- Backend:
+  - `models/equipment.py` e migration `0003_catalogo_equipamentos`: tabela `equipment_catalog` (tipo, marca, modelo, categoria, ano, specs JSONB, notas; única por tipo + marca + modelo), que substitui `camera_catalog`. Novos tipos `eyepiece` e `accessory`.
+  - `schemas/equipment.py`: `EyepieceSpecs`, `AccessorySpecs`, `SmartTelescopeSpecs`, `CatalogItemOut`, `SmartTelescopeIn/Out`.
+  - `services/catalog/` (substitui `camera_catalog_seed.py`): 374 itens: 133 câmeras (DSLRs desde a 300D/D90, mirrorless, astro, smartphones Galaxy S23–S25), 40 lentes, 60 telescópios (incl. os de loja e de kit), 34 montagens e tripés, 27 filtros, 32 oculares, 33 acessórios e 15 smart telescopes (Seestar, Dwarf, Vespera, Stellina, Origin, eVscope/eQuinox).
+  - `api/equipment_routes.py`: `GET /equipment-catalog?kind=&q=` (substitui `/camera-catalog`) e `POST /smart-telescopes`.
+  - `cli.py seed` usa o catálogo novo. Testes em `test_equipment.py`.
+- Frontend:
+  - `EquipmentForm`: "Escolher no catálogo" para todos os tipos; preenche specs e copia as dicas para Observações.
+  - Aba "Oculares e acessórios"; `specs.ts` com campos e resumo dos tipos novos.
+  - `SmartTelescopeForm` na aba Kits: "Adicionar smart telescope".
+  - Guia de ajuda `equipamentos-e-kits` atualizado.
+
+**Regras:**
+- Valores nominais do fabricante; smart telescopes conferidos em fichas e revisões (2026-12). Sem marcas, logos ou textos de terceiros além do nome do modelo.
+- Cada item do catálogo passa pelo mesmo schema do cadastro do usuário: dado inválido derruba o seed.
+- O equipamento do usuário não aponta para o catálogo: recarregar ou apagar itens do catálogo não mexe em nada do usuário.
+- Smart telescope vira 3 equipamentos + 1 kit do próprio usuário; kit de outra pessoa continua 404 (teste).
+- Ocular e acessório não entram em kit (kit continua câmera + ótica + montagem + filtro).
+
+**Como validar:**
+1. `docker compose up -d --build`: o log do backend mostra "Catálogo de equipamentos conferido: ... camera 133 ...".
+2. Equipamentos › Câmeras › Novo equipamento › Escolher no catálogo › Canon › "EOS Rebel T3i / 600D (2011)": pixel 4,3 µm.
+3. Aba Oculares e acessórios: cadastrar uma ocular e a Barlow pelo catálogo.
+4. Aba Kits › Adicionar smart telescope › Seestar S50: aparecem câmera, ótica, montagem e o kit; a calculadora abre pelo kit.
+5. Backend: `pytest`, `alembic check`, `python -m src.cli seed` duas vezes.
+
 ## [2026-12-17] Fase 2: calendário astronômico, planejador, locais, fichas de campo e tutoriais
 
 **Objetivo:** planejar a noite de foto de ponta a ponta:
