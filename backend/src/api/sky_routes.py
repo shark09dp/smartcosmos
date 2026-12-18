@@ -14,13 +14,14 @@ from sqlalchemy import func, select, update
 from ..core.auth import DB, CurrentUser
 from ..models.equipment import EquipmentProfile, EquipmentRig
 from ..models.plan import Plan
-from ..models.sky import AstroEvent, ImagingSession, Location
+from ..models.sky import AstroEvent, CustomTarget, ImagingSession, Location
 from ..schemas.equipment import CameraSpecs, MountSpecs
 from ..schemas.sky import (
-    EventOut, GeoPlaceOut, LocationIn, LocationOut, NightIn, SessionIn, SessionOut, SessionUpdate,
+    CustomTargetIn, CustomTargetOut, EventOut, GeoPlaceOut, LocationIn, LocationOut, NightIn, SessionIn, SessionOut, SessionUpdate,
 )
-from ..services import geonames, planner, weather
+from ..services import custom_targets, geonames, planner, weather
 from ..services.astro import ephemeris as E
+from ..services.astro import events as events_calc
 from ..services.astro import local as local_calc
 from ..services.astro import night as night_calc
 from ..services.astro import store
@@ -30,6 +31,7 @@ from .equipment_routes import rig_values
 router = APIRouter(tags=["sky"])
 
 MAX_LOCATIONS = 50
+MAX_CUSTOM_TARGETS = 200
 EVENT_KINDS = ("moon_phase", "season", "opposition", "elongation", "conjunction", "eclipse_solar", "eclipse_lunar", "meteor_shower")
 
 
@@ -110,7 +112,7 @@ async def geo_nearest(user: CurrentUser, db: DB, lat: Annotated[float, Query(ge=
 # ---------------------------------------------------------------- alvos e perfil da noite
 
 @router.get("/targets")
-async def list_targets(user: CurrentUser):
+async def list_targets(user: CurrentUser, db: DB):
     stars = [{"key": t.key, "name": t.name, "designation": t.designation, "kind": t.kind, "ra_hours": t.ra_hours,
               "dec_deg": t.dec_deg, "magnitude": t.magnitude, "size_arcmin": t.size_arcmin, "difficulty": t.difficulty,
               "focal_min_mm": t.focal_min_mm, "focal_max_mm": t.focal_max_mm, "tip": t.tip} for t in TARGETS]
@@ -119,7 +121,53 @@ async def list_targets(user: CurrentUser):
     moving += [{"key": f"planet:{k}", "name": name, "designation": name, "kind": "planet", "difficulty": "intermediario",
                 "focal_min_mm": 1000, "focal_max_mm": 6000, "tip": "Grave vídeo com focal longa e empilhe os melhores quadros."}
                for k, (_, name) in E.PLANETS.items() if k not in ("uranus", "neptune")]
-    return stars + moving
+    custom = [{"key": custom_targets.key_of(t), "name": t.name, "designation": "Alvo personalizado", "kind": t.kind,
+               "ra_hours": t.ra_hours, "dec_deg": t.dec_deg, "magnitude": t.magnitude, "size_arcmin": t.size_arcmin,
+               "difficulty": "personalizado", "custom": True, "tip": t.notes or ""}
+              for t in await custom_targets.list_for(db, user.id)]
+    return custom + stars + moving
+
+
+@router.get("/custom-targets", response_model=list[CustomTargetOut])
+async def list_custom_targets(user: CurrentUser, db: DB):
+    return await custom_targets.list_for(db, user.id)
+
+
+async def _own_custom(db, user, target_id: uuid.UUID) -> CustomTarget:
+    t = await db.get(CustomTarget, target_id)
+    if t is None or t.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Alvo não encontrado.")
+    return t
+
+
+@router.post("/custom-targets", response_model=CustomTargetOut, status_code=status.HTTP_201_CREATED)
+async def create_custom_target(data: CustomTargetIn, user: CurrentUser, db: DB):
+    count = await db.scalar(select(func.count()).select_from(CustomTarget).where(CustomTarget.user_id == user.id))
+    if count >= MAX_CUSTOM_TARGETS:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Limite de {MAX_CUSTOM_TARGETS} alvos personalizados.")
+    t = CustomTarget(user_id=user.id, **{**data.model_dump(), "name": data.name.strip()})
+    db.add(t)
+    await db.commit()
+    await db.refresh(t)
+    return t
+
+
+@router.put("/custom-targets/{target_id}", response_model=CustomTargetOut)
+async def update_custom_target(target_id: uuid.UUID, data: CustomTargetIn, user: CurrentUser, db: DB):
+    t = await _own_custom(db, user, target_id)
+    for k, v in data.model_dump().items():
+        setattr(t, k, v.strip() if k == "name" else v)
+    await db.commit()
+    await db.refresh(t)
+    return t
+
+
+@router.delete("/custom-targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_custom_target(target_id: uuid.UUID, user: CurrentUser, db: DB):
+    """Sessões que usavam o alvo guardam o retrato do plano; ao recalcular, avisam que o alvo sumiu."""
+    t = await _own_custom(db, user, target_id)
+    await db.delete(t)
+    await db.commit()
 
 
 async def _where(db, user, data: NightIn) -> dict:
@@ -149,9 +197,10 @@ async def _max_lights(db, user) -> int | None:
     return await db.scalar(select(Plan.max_lights_per_stack).where(Plan.id == user.plan_id))
 
 
-def _profile(night: date, where: dict, target_key: str | None) -> dict:
+def _profile(night: date, where: dict, target_key: str | None, custom=None) -> dict:
     try:
-        return night_calc.night_profile(night, where["latitude"], where["longitude"], where["elevation_m"], where["timezone"], target_key)
+        return night_calc.night_profile(night, where["latitude"], where["longitude"], where["elevation_m"], where["timezone"],
+                                        target_key, custom)
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 
@@ -161,13 +210,15 @@ async def planner_night(data: NightIn, user: CurrentUser, db: DB):
     """Perfil completo da noite (com a série para o gráfico) e, com kit, as recomendações de captura."""
     where = await _where(db, user, data)
     rig = await rig_info(db, user, data.rig_id) if data.rig_id else None
-    profile = await asyncio.to_thread(_profile, data.date, where, data.target_key)
+    custom = await custom_targets.resolve(db, user.id, data.target_key)
+    profile = await asyncio.to_thread(_profile, data.date, where, data.target_key, custom)
     return {"location": where, "rig": rig, "profile": profile,
             "recommendation": planner.recommend(profile, rig, await _max_lights(db, user))}
 
 
-def _rank_targets(night: date, where: dict) -> list[dict]:
-    return night_calc.rank_targets(night, where["latitude"], where["longitude"], where["elevation_m"], where["timezone"], TARGETS)
+def _rank_targets(night: date, where: dict, extra=()) -> list[dict]:
+    return night_calc.rank_targets(night, where["latitude"], where["longitude"], where["elevation_m"], where["timezone"],
+                                   [*extra, *TARGETS])
 
 
 @router.get("/planner/targets")
@@ -178,7 +229,8 @@ async def planner_targets(user: CurrentUser, db: DB, location_id: uuid.UUID, nig
         E.check_year(night.year)
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
-    return await asyncio.to_thread(_rank_targets, night, where)
+    extra = [custom_targets.to_resolved(t) for t in await custom_targets.list_for(db, user.id)]
+    return await asyncio.to_thread(_rank_targets, night, where, extra)
 
 
 @router.get("/weather")
@@ -252,6 +304,19 @@ async def get_event(event_id: uuid.UUID, user: CurrentUser, db: DB):
     return await _event(db, event_id)
 
 
+@router.get("/events/{event_id}/path")
+async def eclipse_path(event_id: uuid.UUID, user: CurrentUser, db: DB):
+    """Faixa da totalidade (ou do anel) de um eclipse solar, para o mapa. Parcial não tem faixa: devolve vazia."""
+    ev = await _event(db, event_id)
+    if ev.kind != "eclipse_solar":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Só eclipses solares têm faixa de totalidade.")
+    kind = (ev.data or {}).get("eclipse_type")
+    if kind == "partial":
+        return {"eclipse_type": kind, "central": [], "north": [], "south": [], "width_km": None, "starts_at": None, "ends_at": None}
+    path = await asyncio.to_thread(events_calc.solar_eclipse_path, ev.peak_at)
+    return {"eclipse_type": kind, **path}
+
+
 @router.get("/events/{event_id}/local")
 async def event_local(event_id: uuid.UUID, location_id: uuid.UUID, user: CurrentUser, db: DB):
     """Como o evento fica visto de um dos seus locais (eclipse, radiante da chuva de meteoros, altura do planeta)."""
@@ -274,7 +339,8 @@ async def _own_session(db, user, session_id: uuid.UUID) -> ImagingSession:
 async def _compute_plan(db, user, night: date, location_id: uuid.UUID, rig_id: uuid.UUID | None, target_key: str | None) -> dict:
     where = await _where(db, user, NightIn(date=night, location_id=location_id))
     rig = await rig_info(db, user, rig_id) if rig_id else None
-    profile = await asyncio.to_thread(_profile, night, where, target_key)
+    custom = await custom_targets.resolve(db, user.id, target_key)
+    profile = await asyncio.to_thread(_profile, night, where, target_key, custom)
     profile.pop("series", None)  # o gráfico é recalculado ao abrir; o retrato guarda só o resumo
     rec = planner.recommend(profile, rig, await _max_lights(db, user))
     return {"location": where, "rig": rig, "night": profile, "recommendation": rec,
@@ -293,6 +359,8 @@ async def list_sessions(user: CurrentUser, db: DB, status_: Annotated[str | None
 async def create_session(data: SessionIn, user: CurrentUser, db: DB):
     if data.event_id:
         await _event(db, data.event_id)
+    if data.target_key and data.target_key.startswith(custom_targets.PREFIX) and await custom_targets.load(db, user.id, data.target_key) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Alvo desconhecido.")
     if data.location_id is None:
         # Sessão só para processar fotos: guarda o kit (o diagnóstico usa), sem perfil da noite nem checklist.
         rig = await rig_info(db, user, data.rig_id) if data.rig_id else None
@@ -349,7 +417,8 @@ async def session_night(session_id: uuid.UUID, user: CurrentUser, db: DB):
     where = s.plan.get("location")
     if not where:
         raise HTTPException(status.HTTP_409_CONFLICT, "Sessão sem local.")
-    return await asyncio.to_thread(_profile, s.night_date, where, s.target_key)
+    custom = await custom_targets.resolve(db, user.id, s.target_key)
+    return await asyncio.to_thread(_profile, s.night_date, where, s.target_key, custom)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

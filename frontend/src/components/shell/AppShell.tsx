@@ -9,6 +9,7 @@ import { openHelp } from "@/src/help/events";
 import { useAppearance } from "@/src/providers/AppearanceProvider";
 import { useSession } from "@/src/providers/SessionProvider";
 import { CommandPalette } from "./CommandPalette";
+import { NotificationBell } from "./NotificationBell";
 import { Sidebar } from "./Sidebar";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -51,6 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <kbd className="hidden rounded border border-line px-1.5 text-xs sm:inline">Ctrl K</kbd>
           </button>
           <div className="ml-auto flex items-center gap-1">
+            <NotificationBell />
             <Button variant="ghost" size="sm" icon={HelpCircle} onClick={() => openHelp()} aria-label="Ajuda (F1)" title="Ajuda (F1)" />
             <Button
               variant="ghost"

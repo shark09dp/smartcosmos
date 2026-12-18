@@ -37,6 +37,19 @@ export default function CalendarioPage() {
     return { ...events, locations };
   }, [query]);
 
+  // Link de um aviso (/calendario?evento=<id>): abre o evento direto no mês dele.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("evento");
+    if (!id) return;
+    api<AstroEvent>(`/events/${id}`)
+      .then((ev) => {
+        const d = new Date(ev.peak_at);
+        setYm({ y: d.getFullYear(), m: d.getMonth() + 1 });
+        setOpen(ev);
+      })
+      .catch(() => null);
+  }, []);
+
   // Ano ainda sendo calculado no servidor: tenta de novo a cada 5 s.
   useEffect(() => {
     if (!data?.generating) return;

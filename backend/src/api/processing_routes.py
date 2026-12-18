@@ -22,7 +22,7 @@ from ..models.plan import Plan
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.sky import ImagingSession
 from ..schemas.processing import AnalyzeIn, CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn, UploadIn
-from ..services import copilot, jobs, quota_service, storage, treatment_advisor, treatment_knowledge
+from ..services import copilot, custom_targets, jobs, night_copilot, quota_service, storage, treatment_advisor, treatment_knowledge
 from ..services.astro.catalog import TARGETS_BY_KEY
 from ..services.frames import diagnosis as diag
 from ..services.frames.formats import SUPPORTED_EXTS, ext_of, family
@@ -539,7 +539,7 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
         "rejection": data.rejection, "sigma_low": data.sigma_low, "sigma_high": data.sigma_high,
         "debayer": data.debayer, "cosmetic": data.cosmetic, "drizzle": data.drizzle, "pixfrac": data.pixfrac,
         "limited_from": limited,
-        "hints": _hints(s, lights[0], None),
+        "hints": _hints(s, lights[0], None, await custom_targets.resolve(db, user.id, s.target_key)),
     }
     reservations = {}
     try:
@@ -648,14 +648,14 @@ def _parse_sexagesimal(text, hours: bool) -> float | None:
     return sign * v * (15 if hours else 1)
 
 
-def _hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn | None) -> dict:
+def _hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn | None, custom=None) -> dict:
     """Centro e escala aproximados para o plate solving: o que o usuário digitou > cabeçalho do FITS > alvo da sessão;
     escala: digitada > cabeçalho (focal e pixel) > kit da sessão."""
     ex = (ref.exif if ref else None) or {}
     rig = (session.plan or {}).get("rig") or {}
     hints: dict = {}
     target_key = (override.target_key if override and override.target_key else None) or session.target_key
-    target = TARGETS_BY_KEY.get(target_key or "")
+    target = TARGETS_BY_KEY.get(target_key or "") or (custom if custom is not None and custom.key == target_key else None)
     if override and override.ra_deg is not None and override.dec_deg is not None:
         hints.update(ra_deg=override.ra_deg, dec_deg=override.dec_deg, center_source="digitado")
     elif override and override.target_key and target:
@@ -677,9 +677,9 @@ def _hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn 
     return hints
 
 
-def _stack_hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn | None, stack_job: ProcessingJob) -> dict:
+def _stack_hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn | None, stack_job: ProcessingJob, custom=None) -> dict:
     """Dicas para um empilhamento: com drizzle 2x, a escala do pixel é a metade (exceto se o usuário digitou)."""
-    hints = _hints(session, ref, override)
+    hints = _hints(session, ref, override, custom)
     factor = int((stack_job.params or {}).get("drizzle", 1) or 1)
     if factor > 1 and hints.get("scale_arcsec") and not (override and override.scale_arcsec):
         hints["scale_arcsec"] = round(hints["scale_arcsec"] / factor, 4)
@@ -734,7 +734,8 @@ async def treatment_advice(job_id: uuid.UUID, user: CurrentUser, db: DB):
         light_ids = (j.params or {}).get("light_ids") or []
         if light_ids:
             ref = await db.get(AstroFrame, uuid.UUID(light_ids[0]))
-        out["default_hints"] = _stack_hints(s, ref if ref is not None and ref.user_id == user.id else None, None, j)
+        custom = await custom_targets.resolve(db, user.id, s.target_key)
+        out["default_hints"] = _stack_hints(s, ref if ref is not None and ref.user_id == user.id else None, None, j, custom)
     return out
 
 
@@ -745,12 +746,13 @@ async def analyze_stack(job_id: uuid.UUID, data: AnalyzeIn, user: CurrentUser, d
                                                              ProcessingJob.status.in_(["queued", "running"])))
     if running:
         raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma análise em andamento para este empilhamento.")
-    if data.target_key and data.target_key not in TARGETS_BY_KEY:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Alvo desconhecido.")
     s = await db.get(ImagingSession, j.session_id)
+    custom = await custom_targets.resolve(db, user.id, data.target_key or s.target_key)
+    if data.target_key and data.target_key not in TARGETS_BY_KEY and custom is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Alvo desconhecido.")
     light_ids = (j.params or {}).get("light_ids") or []
     ref = await db.get(AstroFrame, uuid.UUID(light_ids[0])) if light_ids else None
-    hints = _stack_hints(s, ref if ref is not None and ref.user_id == user.id else None, data, j)
+    hints = _stack_hints(s, ref if ref is not None and ref.user_id == user.id else None, data, j, custom)
     # Análises antigas deste empilhamento saem (só a última vale).
     for old in (await db.execute(select(ProcessingJob).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "analysis"))).scalars().all():
         await _delete_job(db, user, old)
@@ -788,6 +790,47 @@ async def treatment_advice_ai(job_id: uuid.UUID, user: CurrentUser, db: DB):
     await jobs.enqueue("treatment_ai", job.id)
     s = await db.get(ImagingSession, j.session_id)
     return await _job_out(job, s.title if s else None)
+
+
+# ---------------------------------------------------------------- Copiloto da noite (planejador)
+
+async def _last_night_copilot(db, s: ImagingSession) -> ProcessingJob | None:
+    return await db.scalar(select(ProcessingJob).where(ProcessingJob.session_id == s.id, ProcessingJob.kind == "night_copilot")
+                           .order_by(ProcessingJob.created_at.desc()).limit(1))
+
+
+@router.get("/sessions/{session_id}/night-copilot", response_model=JobOut | None)
+async def get_night_copilot(session_id: uuid.UUID, user: CurrentUser, db: DB):
+    s = await _own_session(db, user, session_id)
+    j = await _last_night_copilot(db, s)
+    return await _job_out(j, s.title) if j else None
+
+
+@router.post("/sessions/{session_id}/night-copilot", response_model=JobOut, status_code=status.HTTP_201_CREATED)
+async def ask_night_copilot(session_id: uuid.UUID, user: CurrentUser, db: DB):
+    """A IA conta a noite planejada em linguagem simples, só com os fatos do plano salvo (sem coordenadas)."""
+    s = await _own_session(db, user, session_id)
+    if not (s.plan or {}).get("night"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Esta sessão não tem plano da noite (escolha um local e recalcule).")
+    last = await _last_night_copilot(db, s)
+    if last is not None and last.status in ("queued", "running"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "O Copiloto já está escrevendo para esta sessão.")
+    try:
+        res = await quota_service.reserve(db, user, "ai_reports", 1, ttl_minutes=30)
+    except quota_service.QuotaExceeded as exc:
+        await db.rollback()
+        raise _quota_error(exc)
+    for old in (await db.execute(select(ProcessingJob).where(ProcessingJob.session_id == s.id, ProcessingJob.kind == "night_copilot"))).scalars().all():
+        await _delete_job(db, user, old)
+    job = ProcessingJob(user_id=user.id, session_id=s.id, kind="night_copilot",
+                        params={"ai_task": "session_advice",
+                                "prompt": night_copilot.build_prompt(s.title, s.night_date.strftime("%d/%m/%Y"), s.plan)},
+                        reservations={"ai_reports": str(res.id)})
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    await jobs.enqueue("night_copilot", job.id)
+    return await _job_out(job, s.title)
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobOut)

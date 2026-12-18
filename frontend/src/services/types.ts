@@ -172,12 +172,15 @@ export interface Target {
   name: string;
   designation: string;
   kind: string;
-  difficulty: "iniciante" | "intermediario" | "avancado";
-  focal_min_mm: number;
-  focal_max_mm: number;
+  difficulty: "iniciante" | "intermediario" | "avancado" | "personalizado";
+  focal_min_mm?: number;
+  focal_max_mm?: number;
   tip: string;
   magnitude?: number | null;
-  size_arcmin?: number;
+  size_arcmin?: number | null;
+  custom?: boolean;
+  ra_hours?: number;
+  dec_deg?: number;
 }
 
 export interface TargetRank {
@@ -407,7 +410,7 @@ export interface Diagnosis {
   ready_to_stack: boolean;
 }
 
-export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai";
+export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai" | "night_copilot";
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
 export interface Job {
@@ -536,4 +539,45 @@ export interface ProcessingSession {
   counts: Record<FrameType, number>;
   size_bytes: number;
   stack_thumb_url: string | null;
+}
+
+// ---------------------------------------------------------------- BL-011: alvos, lembretes, avisos e eclipse
+
+export interface CustomTarget {
+  id: string;
+  key: string;
+  name: string;
+  kind: string;
+  ra_hours: number;
+  dec_deg: number;
+  size_arcmin: number | null;
+  magnitude: number | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface EventAlert {
+  event_id: string;
+  remind_hours_before: number;
+  notified_at: string | null;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface EclipsePath {
+  eclipse_type: string;
+  central: [number, number, string][];
+  north: [number, number][];
+  south: [number, number][];
+  width_km: number | null;
+  starts_at: string | null;
+  ends_at: string | null;
 }

@@ -12,12 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models.plan import Plan
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.user import User
-from . import quota_service, storage
+from . import notifications, quota_service, storage
 
 
 async def archive_expired(db: AsyncSession, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     removed = 0
+    per_user: dict = {}
     plans = (await db.execute(select(Plan).where(Plan.retention_days_raw.is_not(None)))).scalars().all()
     stacked = select(ProcessingJob.session_id).where(ProcessingJob.kind == "stack", ProcessingJob.status == "done")
     for plan in plans:
@@ -36,4 +37,8 @@ async def archive_expired(db: AsyncSession, now: datetime | None = None) -> int:
             if freed:
                 await quota_service.free_storage(db, user, freed)
             removed += 1
+            per_user[user.id] = per_user.get(user.id, 0) + 1
+    for user_id, n in per_user.items():
+        notifications.add(db, user_id, "retention", f"{n} original(is) arquivado(s) pela retenção do plano",
+                          "Os empilhamentos, tratamentos e prévias continuam disponíveis.", "/processar")
     return removed

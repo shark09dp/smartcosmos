@@ -36,6 +36,7 @@ export const JOB_KIND: Record<JobKind, string> = {
   copilot: "Relatório do Copiloto",
   analysis: "Análise da imagem",
   treatment_ai: "Explicação do tratamento",
+  night_copilot: "Copiloto da noite",
 };
 
 export const PROBLEM_TONE: Record<string, Tone> = { danger: "danger", warning: "warning", info: "info", success: "success" };

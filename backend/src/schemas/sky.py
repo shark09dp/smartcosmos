@@ -62,7 +62,7 @@ class NightIn(BaseModel):
     elevation_m: int = Field(default=0, ge=-500, le=9000)
     timezone: str | None = None
     rig_id: uuid.UUID | None = None
-    target_key: str | None = Field(default=None, max_length=40)
+    target_key: str | None = Field(default=None, max_length=60)
 
     @model_validator(mode="after")
     def _where(self):
@@ -92,7 +92,7 @@ class SessionIn(BaseModel):
     # Sem local: sessão só para processar fotos (Fase 3), sem plano da noite.
     location_id: uuid.UUID | None = None
     rig_id: uuid.UUID | None = None
-    target_key: str | None = Field(default=None, max_length=40)
+    target_key: str | None = Field(default=None, max_length=60)
     event_id: uuid.UUID | None = None
     notes: str | None = Field(default=None, max_length=5000)
 
@@ -138,3 +138,57 @@ class EventOut(BaseModel):
     importance: int
     source: str
     data: dict
+
+
+CUSTOM_KINDS = ("galaxy", "nebula", "cluster", "globular", "planetary", "dark_nebula", "region", "comet", "star", "other")
+
+
+def sexagesimal(v, hours: bool) -> float:
+    """Aceita número ou texto "05 35 17", "05:35:17", "5h35m17s", "-05 23 28" (RA em horas, Dec em graus)."""
+    if isinstance(v, (int, float)):
+        return float(v)
+    text = str(v).strip().replace(",", ".")
+    try:
+        parts = [float(x) for x in text.replace(":", " ").replace("h", " ").replace("m", " ").replace("s", " ").replace("d", " ")
+                 .replace("°", " ").replace("'", " ").replace('"', " ").split()]
+    except ValueError:
+        raise ValueError("Use números (ex.: 5.588) ou horas/graus, minutos e segundos (ex.: 05 35 17).")
+    if not parts or len(parts) > 3:
+        raise ValueError("Use números (ex.: 5.588) ou horas/graus, minutos e segundos (ex.: 05 35 17).")
+    sign = -1 if text.startswith("-") else 1
+    return sign * (abs(parts[0]) + (parts[1] if len(parts) > 1 else 0) / 60 + (parts[2] if len(parts) > 2 else 0) / 3600)
+
+
+class CustomTargetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal[CUSTOM_KINDS] = "other"  # type: ignore[valid-type]
+    ra_hours: float = Field(ge=0, lt=24)
+    dec_deg: float = Field(ge=-90, le=90)
+    size_arcmin: float | None = Field(default=None, gt=0, le=3000)
+    magnitude: float | None = Field(default=None, ge=-30, le=30)
+    notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("ra_hours", mode="before")
+    @classmethod
+    def _ra(cls, v):
+        return sexagesimal(v, True)
+
+    @field_validator("dec_deg", mode="before")
+    @classmethod
+    def _dec(cls, v):
+        return sexagesimal(v, False)
+
+
+class CustomTargetOut(CustomTargetIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    key: str = ""
+    created_at: datetime
+
+    @model_validator(mode="after")
+    def _key(self):
+        self.key = f"custom:{self.id}"
+        return self

@@ -366,7 +366,9 @@ def run_copilot(job_id: str) -> str:
         user = await db.get(User, job.user_id)
         try:
             task = job.params.get("ai_task", "copilot_report")
-            system = TREATMENT_SYSTEM if task == "treatment_advice" else COPILOT_SYSTEM
+            from ..services.night_copilot import NIGHT_SYSTEM
+
+            system = {"treatment_advice": TREATMENT_SYSTEM, "session_advice": NIGHT_SYSTEM}.get(task, COPILOT_SYSTEM)
             res = await generate_for_task(db, user, task, system=system, prompt=job.params["prompt"])
         except AIUnavailable as exc:
             await db.commit()  # o registro de uso com erro fica
@@ -394,6 +396,15 @@ def apply_raw_retention() -> int:
     from ..services.retention import archive_expired
 
     return _db(archive_expired)
+
+
+# ------------------------------------------------------------------ lembretes de eventos (beat, de 15 em 15 min)
+
+@celery_app.task(name="src.workers.processing_tasks.send_event_alerts")
+def send_event_alerts() -> int:
+    from ..services.notifications import send_due_alerts
+
+    return _db(send_due_alerts)
 
 
 # ------------------------------------------------------------------ limpeza (beat)

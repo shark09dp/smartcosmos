@@ -2,12 +2,13 @@
 
 /** Detalhe do evento: o que é, quando, como fica visto de um dos seus locais e o atalho para planejar a sessão. */
 import { useState } from "react";
-import { AlertTriangle, CalendarPlus } from "lucide-react";
-import { Banner, ButtonLink, Field, Select, SkeletonCard, SlideOverDrawer, StatusBadge } from "@/src/components/ui";
+import { AlertTriangle, Bell, BellOff, CalendarPlus } from "lucide-react";
+import { Banner, Button, ButtonLink, Field, Select, SkeletonCard, SlideOverDrawer, StatusBadge, useToast } from "@/src/components/ui";
 import { useLoad } from "@/src/hooks/useLoad";
 import { api } from "@/src/services/http";
-import type { AstroEvent, SkyLocation } from "@/src/services/types";
+import type { AstroEvent, EventAlert, SkyLocation } from "@/src/services/types";
 import { formatInstant, formatNumber, localTime } from "@/src/utils/format";
+import { EclipseMap } from "./EclipseMap";
 import { EVENT_KIND, IMPORTANCE_TONE } from "./labels";
 
 type Local = Record<string, unknown> & { visible?: boolean; message?: string };
@@ -82,6 +83,87 @@ function LocalView({ ev, local }: { ev: AstroEvent; local: Local }) {
   return null;
 }
 
+const REMIND_OPTIONS = [
+  { h: 2, label: "2 horas antes" },
+  { h: 12, label: "12 horas antes" },
+  { h: 24, label: "1 dia antes" },
+  { h: 72, label: "3 dias antes" },
+  { h: 168, label: "1 semana antes" },
+];
+
+/** "Lembrar-me": o aviso aparece no sino do topo (e no navegador, se permitido) antes do pico. */
+function AlertControl({ event }: { event: AstroEvent }) {
+  const toast = useToast();
+  const alerts = useLoad(() => api<EventAlert[]>("/event-alerts"), []);
+  const mine = alerts.data?.find((a) => a.event_id === event.id);
+  const [hours, setHours] = useState(24);
+  const [busy, setBusy] = useState(false);
+  const [openedAt] = useState(() => Date.now());
+  if (new Date(event.peak_at).getTime() < openedAt) return null;
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api(`/events/${event.id}/alert`, { method: "PUT", body: JSON.stringify({ remind_hours_before: hours }) });
+      toast.success("Lembrete criado: o aviso aparece no sino do topo.");
+      alerts.reload();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não foi possível criar o lembrete.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await api(`/events/${event.id}/alert`, { method: "DELETE" });
+      toast.info("Lembrete removido.");
+      alerts.reload();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não foi possível remover o lembrete.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-line p-3">
+      <h3 className="font-semibold text-ink">Lembrar-me</h3>
+      {alerts.loading ? (
+        <SkeletonCard lines={1} />
+      ) : alerts.error ? (
+        <Banner tone="warning">{alerts.error}</Banner>
+      ) : mine ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-ink-muted">
+            Aviso {REMIND_OPTIONS.find((o) => o.h === mine.remind_hours_before)?.label ?? `${mine.remind_hours_before} h antes`} do pico
+            {mine.notified_at ? " (já enviado)." : "."}
+          </p>
+          <Button size="sm" variant="ghost" icon={BellOff} loading={busy} onClick={remove}>
+            Remover
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Quando avisar">
+            <Select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+              {REMIND_OPTIONS.map((o) => (
+                <option key={o.h} value={o.h}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Button size="sm" icon={Bell} loading={busy} onClick={save}>
+            Lembrar-me
+          </Button>
+        </div>
+      )}
+      <p className="text-xs text-ink-faint">O aviso aparece no sino do topo do SmartCosmos. Ainda não enviamos e-mail.</p>
+    </div>
+  );
+}
+
 export function EventDrawer({ event, locations, onClose }: { event: AstroEvent; locations: SkyLocation[]; onClose: () => void }) {
   const [locationId, setLocationId] = useState(locations[0]?.id ?? "");
   const kind = EVENT_KIND[event.kind];
@@ -134,6 +216,15 @@ export function EventDrawer({ event, locations, onClose }: { event: AstroEvent; 
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
             Nunca aponte a câmera ou o binóculo para o Sol sem filtro solar próprio na frente da lente.
           </p>
+        )}
+
+        <AlertControl event={event} />
+
+        {event.kind === "eclipse_solar" && d.eclipse_type !== "partial" && (
+          <div className="space-y-2 rounded-lg border border-line p-3">
+            <h3 className="font-semibold text-ink">Faixa de {d.eclipse_type === "annular" ? "anel" : "totalidade"}</h3>
+            <EclipseMap eventId={event.id} tz={loc?.timezone} here={loc ? { lat: loc.latitude, lon: loc.longitude, name: loc.name } : undefined} />
+          </div>
         )}
 
         {hasLocal && (
