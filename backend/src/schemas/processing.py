@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-FrameType = Literal["light", "dark", "flat", "bias"]
+FrameType = Literal["light", "dark", "flat", "bias", "flat_dark"]
 Decision = Literal["accept", "reject"]
 Preset = Literal["natural", "nebula", "galaxy", "milky_way"]
 ExportFormat = Literal["jpg", "png", "tiff", "fits"]
@@ -63,6 +63,12 @@ class StackIn(BaseModel):
     use_darks: bool = True
     use_flats: bool = True
     use_bias: bool = True
+    use_flat_darks: bool = True
+    debayer: Literal["bilinear", "mhc"] = "mhc"
+    cosmetic: bool = True
+    drizzle: Literal[1, 2] = 1
+    pixfrac: float = Field(default=0.7, ge=0.4, le=1.0)
+    extra_session_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
 
 
 class ProcessOverrides(BaseModel):

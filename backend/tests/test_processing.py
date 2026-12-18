@@ -71,7 +71,7 @@ async def test_resumo_das_sessoes(world, queued):
     await _upload(world, s["id"], _fits(value=0.01), name="d.fits", frame_type="dark")
     rows = (await world.client.get("/processing/sessions", headers=world.ha)).json()
     row = next(r for r in rows if r["id"] == s["id"])
-    assert row["counts"] == {"light": 1, "dark": 1, "flat": 0, "bias": 0} and row["has_plan"] is False
+    assert row["counts"] == {"light": 1, "dark": 1, "flat": 0, "bias": 0, "flat_dark": 0} and row["has_plan"] is False
     assert (await world.client.get("/processing/sessions", headers=world.hb)).json() == []
 
 
@@ -192,6 +192,29 @@ async def test_empilhamento_reserva_cota_e_escolhe_os_melhores(world, queued):
     r = await world.client.post(f"/jobs/{job['id']}/cancel", headers=world.ha)
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
     assert (await world.db.execute(select(QuotaReservation).where(QuotaReservation.user_id == world.a.id))).scalars().all() == []
+
+
+async def test_empilhamento_de_varias_noites_e_flat_darks(world, queued):
+    s1 = await _session(world, title="Noite 1")
+    s2 = await _session(world, title="Noite 2")
+    a = [(await _upload(world, s1["id"], _fits(50 + i), name=f"a{i}.fits")).json()["id"] for i in range(2)]
+    b = [(await _upload(world, s2["id"], _fits(60 + i), name=f"b{i}.fits")).json()["id"] for i in range(2)]
+    fd = (await _upload(world, s2["id"], _fits(value=0.02), name="fd.fits", frame_type="flat_dark")).json()["id"]
+    for fid in a + b:
+        await _ready(world, fid)
+    await _ready(world, fd, frame_type="flat_dark", metrics={"median": 0.02})
+    body = {"extra_session_ids": [s2["id"]], "drizzle": 2, "pixfrac": 0.6, "debayer": "bilinear", "cosmetic": False}
+    r = await world.client.post(f"/sessions/{s1['id']}/stack", json=body, headers=world.ha)
+    assert r.status_code == 201, r.text
+    p = r.json()["params"]
+    assert set(p["light_ids"]) == set(a + b)
+    assert p["groups"][0]["session_id"] == s2["id"] and set(p["groups"][0]["light_ids"]) == set(b)
+    assert p["groups"][0]["flat_dark_ids"] == [fd]
+    assert (p["drizzle"], p["pixfrac"], p["debayer"], p["cosmetic"]) == (2, 0.6, "bilinear", False)
+    # Sessão de outra pessoa: 404; a própria sessão como "extra": 422.
+    other = await _session(world, headers=world.hb)
+    assert (await world.client.post(f"/sessions/{s2['id']}/stack", json={"extra_session_ids": [other["id"]]}, headers=world.ha)).status_code == 404
+    assert (await world.client.post(f"/sessions/{s2['id']}/stack", json={"extra_session_ids": [s2["id"]]}, headers=world.ha)).status_code == 422
 
 
 async def test_empilhar_exige_analise_concluida(world, queued):

@@ -95,7 +95,7 @@ async def processing_sessions(user: CurrentUser, db: DB):
     )).all()
     by_session: dict = {}
     for sid, ftype, n, size in counts:
-        entry = by_session.setdefault(sid, {"counts": {"light": 0, "dark": 0, "flat": 0, "bias": 0}, "size_bytes": 0})
+        entry = by_session.setdefault(sid, {"counts": {"light": 0, "dark": 0, "flat": 0, "bias": 0, "flat_dark": 0}, "size_bytes": 0})
         entry["counts"][ftype] = n
         entry["size_bytes"] += int(size)
     stacks = (await db.execute(select(ProcessingJob).where(ProcessingJob.user_id == user.id, ProcessingJob.kind == "stack", ProcessingJob.status == "done")
@@ -107,7 +107,7 @@ async def processing_sessions(user: CurrentUser, db: DB):
     return [
         {"id": s.id, "title": s.title, "night_date": s.night_date, "status": s.status, "has_plan": bool((s.plan or {}).get("night")),
          "rig_name": ((s.plan or {}).get("rig") or {}).get("name"),
-         **by_session.get(s.id, {"counts": {"light": 0, "dark": 0, "flat": 0, "bias": 0}, "size_bytes": 0}),
+         **by_session.get(s.id, {"counts": {"light": 0, "dark": 0, "flat": 0, "bias": 0, "flat_dark": 0}, "size_bytes": 0}),
          "stack_thumb_url": last_stack.get(s.id)}
         for s in sessions
     ]
@@ -351,10 +351,10 @@ async def get_job(job_id: uuid.UUID, user: CurrentUser, db: DB):
     return await _job_out(j, s.title if s else None)
 
 
-def _estimate_stack_bytes(lights: list[AstroFrame]) -> int:
+def _estimate_stack_bytes(lights: list[AstroFrame], drizzle: int = 1) -> int:
     ex = lights[0].exif or {}
     w, h = int(ex.get("width") or 6000), int(ex.get("height") or 4000)
-    return w * h * 3 * 4 + 2_000_000  # FITS float32 em resolução cheia (depois do debayer) + previews
+    return w * h * 3 * 4 * drizzle * drizzle + 2_000_000  # FITS float32 (depois do debayer; 4x maior com drizzle 2x) + previews
 
 
 @router.post("/sessions/{session_id}/stack", response_model=JobOut, status_code=status.HTTP_201_CREATED)
@@ -363,37 +363,63 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
     running = await db.scalar(select(ProcessingJob.id).where(ProcessingJob.session_id == s.id, ProcessingJob.kind == "stack", ProcessingJob.status.in_(["queued", "running"])))
     if running:
         raise HTTPException(status.HTTP_409_CONFLICT, "Já existe um empilhamento em andamento nesta sessão.")
-    frames = await _session_frames(db, s.id)
-    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan)
-    if d["summary"]["pending"]:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Espere a análise de todos os arquivos terminar antes de empilhar.")
-    judged = d["frames"]
-    lights = [f for f in frames if f.frame_type == "light" and judged[str(f.id)]["decision"] == "accept"]
-    if len(lights) < 2:
+    if s.id in data.extra_session_ids:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "A sessão atual já entra no empilhamento.")
+
+    async def accepted(session: ImagingSession) -> tuple[list[AstroFrame], list[AstroFrame], dict]:
+        frames = await _session_frames(db, session.id)
+        d = diag.diagnose([_frame_dict(f) for f in frames], session.plan)
+        if d["summary"]["pending"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Espere a análise de todos os arquivos de \"{session.title}\" terminar antes de empilhar.")
+        judged = d["frames"]
+        good = [f for f in frames if f.frame_type == "light" and judged[str(f.id)]["decision"] == "accept"]
+        return frames, good, judged
+
+    def calib_ids(frames: list[AstroFrame]) -> dict:
+        def ready(t):
+            return [str(f.id) for f in frames if f.frame_type == t and f.status == "ready"]
+
+        return {"dark_ids": ready("dark") if data.use_darks else [], "flat_ids": ready("flat") if data.use_flats else [],
+                "bias_ids": ready("bias") if data.use_bias else [], "flat_dark_ids": ready("flat_dark") if data.use_flat_darks else []}
+
+    frames, lights, judged = await accepted(s)
+    scored = [(judged[str(f.id)]["score"] or 0, f) for f in lights]
+    groups = []
+    for extra_id in dict.fromkeys(data.extra_session_ids):
+        other = await _own_session(db, user, extra_id)
+        o_frames, o_lights, o_judged = await accepted(other)
+        if not o_lights:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"A sessão \"{other.title}\" não tem lights aceitos.")
+        scored += [(o_judged[str(f.id)]["score"] or 0, f) for f in o_lights]
+        groups.append({"session_id": str(other.id), "title": other.title, "light_ids": [str(f.id) for f in o_lights], **calib_ids(o_frames)})
+    if len(scored) < 2:
         raise HTTPException(status.HTTP_409_CONFLICT, "São precisos pelo menos 2 lights aceitos para empilhar.")
-    lights.sort(key=lambda f: -(judged[str(f.id)]["score"] or 0))  # o melhor vira a referência
+    scored.sort(key=lambda t: -t[0])  # o melhor vira a referência
+    all_lights = [f for _, f in scored]
     plan = await db.get(Plan, user.plan_id)
     limited = None
-    if plan.max_lights_per_stack and len(lights) > plan.max_lights_per_stack:
-        limited = len(lights)
-        lights = lights[: plan.max_lights_per_stack]
-
-    def ready(t):
-        return [str(f.id) for f in frames if f.frame_type == t and f.status == "ready"]
+    if plan.max_lights_per_stack and len(all_lights) > plan.max_lights_per_stack:
+        limited = len(all_lights)
+        all_lights = all_lights[: plan.max_lights_per_stack]
+    chosen = {str(f.id) for f in all_lights}
+    for g in groups:
+        g["light_ids"] = [i for i in g["light_ids"] if i in chosen]
+    groups = [g for g in groups if g["light_ids"]]
+    lights = all_lights
 
     params = {
         "light_ids": [str(f.id) for f in lights],
-        "dark_ids": ready("dark") if data.use_darks else [],
-        "flat_ids": ready("flat") if data.use_flats else [],
-        "bias_ids": ready("bias") if data.use_bias else [],
+        **calib_ids(frames),
+        "groups": groups,
         "rejection": data.rejection, "sigma_low": data.sigma_low, "sigma_high": data.sigma_high,
+        "debayer": data.debayer, "cosmetic": data.cosmetic, "drizzle": data.drizzle, "pixfrac": data.pixfrac,
         "limited_from": limited,
         "hints": _hints(s, lights[0], None),
     }
     reservations = {}
     try:
         reservations["full_stacks"] = str((await quota_service.reserve(db, user, "full_stacks", 1, ttl_minutes=360)).id)
-        reservations["storage_bytes"] = str((await quota_service.reserve(db, user, "storage_bytes", _estimate_stack_bytes(lights), ttl_minutes=360)).id)
+        reservations["storage_bytes"] = str((await quota_service.reserve(db, user, "storage_bytes", _estimate_stack_bytes(lights, data.drizzle), ttl_minutes=360)).id)
     except quota_service.QuotaExceeded as exc:
         await db.rollback()
         raise _quota_error(exc)
@@ -526,6 +552,16 @@ def _hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn 
     return hints
 
 
+def _stack_hints(session: ImagingSession, ref: AstroFrame | None, override: AnalyzeIn | None, stack_job: ProcessingJob) -> dict:
+    """Dicas para um empilhamento: com drizzle 2x, a escala do pixel é a metade (exceto se o usuário digitou)."""
+    hints = _hints(session, ref, override)
+    factor = int((stack_job.params or {}).get("drizzle", 1) or 1)
+    if factor > 1 and hints.get("scale_arcsec") and not (override and override.scale_arcsec):
+        hints["scale_arcsec"] = round(hints["scale_arcsec"] / factor, 4)
+        hints["scale_source"] = f"{hints.get('scale_source', '')} (drizzle {factor}x)".strip()
+    return hints
+
+
 async def _latest_analysis(db, stack_job: ProcessingJob) -> tuple[dict | None, ProcessingJob | None]:
     """Análise mais recente: do job de análise (reanálise) ou a que veio com o empilhamento."""
     last = await db.scalar(select(ProcessingJob).where(ProcessingJob.source_job_id == stack_job.id, ProcessingJob.kind == "analysis")
@@ -573,7 +609,7 @@ async def treatment_advice(job_id: uuid.UUID, user: CurrentUser, db: DB):
         light_ids = (j.params or {}).get("light_ids") or []
         if light_ids:
             ref = await db.get(AstroFrame, uuid.UUID(light_ids[0]))
-        out["default_hints"] = _hints(s, ref if ref is not None and ref.user_id == user.id else None, None)
+        out["default_hints"] = _stack_hints(s, ref if ref is not None and ref.user_id == user.id else None, None, j)
     return out
 
 
@@ -589,7 +625,7 @@ async def analyze_stack(job_id: uuid.UUID, data: AnalyzeIn, user: CurrentUser, d
     s = await db.get(ImagingSession, j.session_id)
     light_ids = (j.params or {}).get("light_ids") or []
     ref = await db.get(AstroFrame, uuid.UUID(light_ids[0])) if light_ids else None
-    hints = _hints(s, ref if ref is not None and ref.user_id == user.id else None, data)
+    hints = _stack_hints(s, ref if ref is not None and ref.user_id == user.id else None, data, j)
     # Análises antigas deste empilhamento saem (só a última vale).
     for old in (await db.execute(select(ProcessingJob).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "analysis"))).scalars().all():
         await _delete_job(db, user, old)

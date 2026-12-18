@@ -41,7 +41,8 @@ def _db(fn):
 
 # ------------------------------------------------------------------ análise de frame (fila light)
 
-TYPE_HINTS = (("dark", "dark"), ("flat", "flat"), ("bias", "bias"), ("offset", "bias"), ("light", "light"))
+TYPE_HINTS = (("darkflat", "flat_dark"), ("flatdark", "flat_dark"), ("dark flat", "flat_dark"), ("flat dark", "flat_dark"),
+              ("dark", "dark"), ("flat", "flat"), ("bias", "bias"), ("offset", "bias"), ("light", "light"))
 
 
 @celery_app.task(name="src.workers.processing_tasks.analyze_frame", time_limit=600, soft_time_limit=540)
@@ -162,7 +163,9 @@ def run_stack(job_id: str) -> str:
     job: ProcessingJob = ctx["job"]
 
     async def frames(db):
-        ids = [uuid.UUID(x) for k in ("light_ids", "dark_ids", "flat_ids", "bias_ids") for x in job.params.get(k, [])]
+        keys = ("light_ids", "dark_ids", "flat_ids", "bias_ids", "flat_dark_ids")
+        ids = [uuid.UUID(x) for k in keys for x in job.params.get(k, [])]
+        ids += [uuid.UUID(x) for g in job.params.get("groups", []) for k in keys for x in g.get(k, [])]
         rows = (await db.execute(select(AstroFrame).where(AstroFrame.id.in_(ids), AstroFrame.user_id == job.user_id))).scalars().all()
         return {str(r.id): r for r in rows}
 
@@ -173,12 +176,17 @@ def run_stack(job_id: str) -> str:
         rows = _db(frames)
         p = job.params
 
-        def paths(key):
-            return [storage.abs_path(rows[i].path) for i in p.get(key, []) if i in rows]
+        def paths(src, key):
+            return [storage.abs_path(rows[i].path) for i in src.get(key, []) if i in rows]
 
         lights = [(i, storage.abs_path(rows[i].path)) for i in p["light_ids"] if i in rows]
-        inp = st.StackInputs(lights=lights, darks=paths("dark_ids"), flats=paths("flat_ids"), bias=paths("bias_ids"),
-                             sigma_low=p.get("sigma_low", 3.0), sigma_high=p.get("sigma_high", 3.0), rejection=p.get("rejection", True))
+        extra = [st.CalibrationSet(paths(g, "dark_ids"), paths(g, "flat_ids"), paths(g, "bias_ids"), paths(g, "flat_dark_ids"))
+                 for g in p.get("groups", [])]
+        light_group = {i: n + 1 for n, g in enumerate(p.get("groups", [])) for i in g.get("light_ids", [])}
+        inp = st.StackInputs(lights=lights, darks=paths(p, "dark_ids"), flats=paths(p, "flat_ids"), bias=paths(p, "bias_ids"),
+                             flat_darks=paths(p, "flat_dark_ids"), sigma_low=p.get("sigma_low", 3.0), sigma_high=p.get("sigma_high", 3.0),
+                             rejection=p.get("rejection", True), debayer=p.get("debayer", "bilinear"), cosmetic=p.get("cosmetic", False),
+                             drizzle=int(p.get("drizzle", 1)), pixfrac=float(p.get("pixfrac", 0.7)), extra_sets=extra, light_group=light_group)
         progress = jobs.ProgressReporter(jid)
         out = st.stack(inp, storage.tmp_dir(jid), progress)
         progress("Gravando o resultado", 0.98)
@@ -196,7 +204,10 @@ def run_stack(job_id: str) -> str:
         }
         progress("Analisando a imagem para o tratamento", 0.99)
         try:
-            result["analysis"] = _analysis(img, p.get("hints") or {}, rel)
+            hints = dict(p.get("hints") or {})
+            if int(p.get("drizzle", 1)) > 1 and hints.get("scale_arcsec"):
+                hints["scale_arcsec"] = hints["scale_arcsec"] / int(p["drizzle"])
+            result["analysis"] = _analysis(img, hints, rel)
         except Exception:  # a análise nunca derruba um empilhamento pronto
             log.exception("análise do empilhamento %s", job_id)
             result["analysis_error"] = "Não foi possível analisar a imagem; peça a análise de novo na aba Tratar."

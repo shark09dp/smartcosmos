@@ -6,9 +6,10 @@ export const FRAME_TYPES: { key: FrameType; label: string; hint: string }[] = [
   { key: "dark", label: "Darks", hint: "Mesma exposição, ISO e temperatura, com a tampa." },
   { key: "flat", label: "Flats", hint: "Tela branca uniforme, sem mexer no foco." },
   { key: "bias", label: "Bias", hint: "Exposição mais rápida possível, com a tampa." },
+  { key: "flat_dark", label: "Flat-darks", hint: "Mesma exposição dos flats, com a tampa (no lugar do bias para os flats)." },
 ];
 
-export const FRAME_TYPE_LABEL: Record<FrameType, string> = { light: "Light", dark: "Dark", flat: "Flat", bias: "Bias" };
+export const FRAME_TYPE_LABEL: Record<FrameType, string> = { light: "Light", dark: "Dark", flat: "Flat", bias: "Bias", flat_dark: "Flat-dark" };
 
 export const FRAME_STATUS: Record<string, { label: string; tone: Tone }> = {
   uploaded: { label: "Na fila", tone: "neutral" },

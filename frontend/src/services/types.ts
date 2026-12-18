@@ -333,7 +333,7 @@ export interface NightWeather {
 
 // ---------------------------------------------------------------- Fases 3 e 4: frames e processamento
 
-export type FrameType = "light" | "dark" | "flat" | "bias";
+export type FrameType = "light" | "dark" | "flat" | "bias" | "flat_dark";
 export type Severity = "danger" | "warning" | "info";
 
 export interface FrameFlag {
@@ -424,6 +424,9 @@ export interface Job {
     noise_gain?: number;
     rejected_pct?: number;
     masters?: Record<string, boolean>;
+    nights?: number;
+    drizzle?: { scale: number; pixfrac: number; holes_pct: number } | null;
+    cosmetic_fixed?: number | null;
     report?: { gradient?: string; denoise?: string; color_factors?: number[] | null; export_size?: [number, number] };
     text?: string;
     model?: string;
