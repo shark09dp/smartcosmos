@@ -135,5 +135,5 @@ Decisões de produto ou jurídicas vão em `docs/DECISOES.md`; pendências em `d
 - **Fase 4 (concluída):** empilhamento com calibração e rejeição, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA. Próximos passos em BL-013.
 
 ## 8. Pontos em aberto
-- Adaptador do GraXpert ainda não validado com os modelos reais; diagnóstico precisa de ajuste com sessões reais (BL-013).
+- Adaptador do GraXpert validado com os modelos reais, mas a IA é lenta só com CPU; o diagnóstico precisa de ajuste com sessões reais (BL-013).
 - Revisão jurídica dos termos antes de abrir para outras pessoas (BL-003).
