@@ -1,7 +1,7 @@
 """Linha de comando de administração.
 
     python -m src.cli create-admin --email voce@exemplo.com --name "Seu Nome"   (pede a senha no terminal)
-    python -m src.cli seed                                                      (catálogo de câmeras; idempotente)
+    python -m src.cli seed                                                      (catálogo de equipamentos; idempotente)
     python -m src.cli events 2027 2028                                          (calcula e grava os eventos dos anos)
     python -m src.cli geonames                                                  (baixa e carrega as cidades do GeoNames)
 
@@ -23,7 +23,7 @@ from .core.database import AsyncSessionLocal, engine
 from .core.security import get_password_hash
 from .models.plan import Plan
 from .models.user import User
-from .services.camera_catalog_seed import seed_camera_catalog
+from .services.catalog import seed_equipment_catalog
 
 
 async def create_admin(email: str, name: str, password: str) -> None:
@@ -45,10 +45,10 @@ async def create_admin(email: str, name: str, password: str) -> None:
 
 async def seed() -> None:
     async with AsyncSessionLocal() as db:
-        n = await seed_camera_catalog(db)
+        counts = await seed_equipment_catalog(db)
         await db.commit()
     await engine.dispose()
-    print(f"Catálogo de câmeras: {n} modelos conferidos.")
+    print("Catálogo de equipamentos conferido: " + ", ".join(f"{k} {n}" for k, n in sorted(counts.items())) + ".")
 
 
 async def events(years: list[int]) -> None:

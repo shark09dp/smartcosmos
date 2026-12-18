@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Kind = Literal["camera", "lens", "telescope", "mount", "filter"]
+Kind = Literal["camera", "lens", "telescope", "mount", "filter", "eyepiece", "accessory"]
+CatalogKind = Literal["camera", "lens", "telescope", "mount", "filter", "eyepiece", "accessory", "smart_telescope"]
 
 
 class CameraSpecs(BaseModel):
@@ -72,13 +73,47 @@ class FilterSpecs(BaseModel):
     bandpass_nm: str | None = Field(default=None, max_length=60)
 
 
+class EyepieceSpecs(BaseModel):
+    """Ocular (uso visual). Aumento = focal do telescópio / focal da ocular; campo real ≈ campo aparente / aumento."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    focal_mm: float = Field(gt=1, lt=100)
+    focal_max_mm: float | None = Field(default=None, gt=1, lt=100)  # zoom: focal_mm é a menor
+    apparent_fov_deg: float | None = Field(default=None, ge=20, le=130)
+    barrel: Literal["0.965", "1.25", "2"] = "1.25"
+
+
+
+class AccessorySpecs(BaseModel):
+    """Acessório. `factor` só para Barlow (2x, 3x) e redutor (0,8x): multiplica a focal."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["barlow", "reducer", "diagonal", "adapter", "focus_aid", "remote_shutter", "phone_adapter", "mounting", "other"]
+    factor: float | None = Field(default=None, gt=0.2, le=5.0)
+    barrel: str | None = Field(default=None, max_length=30)
+
+
 SPECS_BY_KIND: dict[str, type[BaseModel]] = {
     "camera": CameraSpecs,
     "lens": LensSpecs,
     "telescope": TelescopeSpecs,
     "mount": MountSpecs,
     "filter": FilterSpecs,
+    "eyepiece": EyepieceSpecs,
+    "accessory": AccessorySpecs,
 }
+
+
+class SmartTelescopeSpecs(BaseModel):
+    """Smart telescope do catálogo: câmera, ótica e montagem num só aparelho. Vira três equipamentos e um kit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    camera: CameraSpecs
+    telescope: TelescopeSpecs
+    mount: MountSpecs
 
 
 def validate_specs(kind: str, specs: dict) -> dict:
@@ -131,19 +166,35 @@ class RigOut(BaseModel):
     filter_id: uuid.UUID | None
 
 
-class CameraCatalogOut(BaseModel):
+def validate_catalog_specs(kind: str, specs: dict) -> dict:
+    if kind == "smart_telescope":
+        return SmartTelescopeSpecs.model_validate(specs).model_dump()
+    return validate_specs(kind, specs)
+
+
+class CatalogItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    kind: str
     brand: str
     model: str
-    category: str
-    sensor_width_mm: float
-    sensor_height_mm: float
-    resolution_x: int
-    resolution_y: int
-    pixel_size_um: float
-    cfa_pattern: str | None
+    category: str | None
+    year: int | None
+    specs: dict
+    notes: str | None
+
+
+class SmartTelescopeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_id: uuid.UUID
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class SmartTelescopeOut(BaseModel):
+    rig: RigOut
+    equipment: list[EquipmentOut]
 
 
 class ExposureIn(BaseModel):

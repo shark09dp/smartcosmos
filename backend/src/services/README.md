@@ -8,7 +8,7 @@ Regras de negócio usadas pelas rotas e pelos workers.
 |---|---|
 | `quota_service.py` | **única porta** das cotas: `reserve` (trava `FOR UPDATE`, confere limite do plano), `commit`, `release`, `expire_reservations`, `usage_summary` |
 | `equipment_calc.py` | funções puras: NPF simples e completa, regra dos 500, FOV, escala de pixel, `exposure_report` |
-| `camera_catalog_seed.py` | 40 câmeras (sensor, pixel), carga idempotente por modelo |
+| `catalog/` | catálogo de equipamentos (um arquivo por grupo: câmeras, óticas, montagens, filtros, oculares e acessórios, smart telescopes). `seed_equipment_catalog` valida cada item pelo schema do tipo, atualiza por tipo + marca + modelo e apaga o que saiu da lista |
 | `audit.py` | `record(db, actor, action, target, details)`: chamar antes do commit; nunca passar segredo |
 | `ai/` | IA (ver README da pasta) |
 | `astro/` | efemérides, catálogo de alvos e chuvas, perfil da noite, eventos do ano e circunstâncias locais (ver README da pasta) |

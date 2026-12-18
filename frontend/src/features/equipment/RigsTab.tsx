@@ -2,10 +2,11 @@
 
 /** Kits: câmera + ótica (+ montagem e filtro). São o que a calculadora e o planejador usam. */
 import { useState } from "react";
-import { Boxes, Calculator, Pencil, Plus, Trash2 } from "lucide-react";
+import { Boxes, Calculator, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Banner, Button, Card, EmptyState, Field, Input, Select, SlideOverDrawer, useConfirm, useToast } from "@/src/components/ui";
 import { ApiError, api, json } from "@/src/services/http";
 import type { Equipment, Rig } from "@/src/services/types";
+import { SmartTelescopeForm } from "./SmartTelescopeForm";
 import { KIND_LABEL } from "./specs";
 
 interface Draft {
@@ -23,6 +24,7 @@ export function RigsTab({ rigs, equipment, onChanged, onCalculate }: { rigs: Rig
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [smartOpen, setSmartOpen] = useState(false);
 
   const byKind = (...kinds: string[]) => equipment.filter((e) => kinds.includes(e.kind));
   const nameOf = (id: string | null) => equipment.find((e) => e.id === id)?.name ?? "—";
@@ -87,7 +89,7 @@ export function RigsTab({ rigs, equipment, onChanged, onCalculate }: { rigs: Rig
     <div className="space-y-4">
       {!canCreate && (
         <Banner tone="info" title="Falta equipamento">
-          Para montar um kit, cadastre pelo menos uma câmera e uma lente ou telescópio.
+          Para montar um kit, cadastre pelo menos uma câmera e uma lente ou telescópio. Tem um smart telescope? Use “Adicionar smart telescope”: o kit sai pronto.
         </Banner>
       )}
       {rigs.length === 0 ? (
@@ -97,14 +99,22 @@ export function RigsTab({ rigs, equipment, onChanged, onCalculate }: { rigs: Rig
           text="Um kit é a combinação que vai a campo, como “Via Láctea com tripé”. A calculadora e o planejador usam o kit."
           help="core/equipamentos-e-kits"
           action={
-            <Button icon={Plus} onClick={() => openForm(null)} disabled={!canCreate} data-tour="novo-kit">
-              Novo kit
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button icon={Plus} onClick={() => openForm(null)} disabled={!canCreate} data-tour="novo-kit">
+                Novo kit
+              </Button>
+              <Button variant="secondary" icon={Sparkles} onClick={() => setSmartOpen(true)}>
+                Adicionar smart telescope
+              </Button>
+            </div>
           }
         />
       ) : (
         <>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" icon={Sparkles} onClick={() => setSmartOpen(true)}>
+              Adicionar smart telescope
+            </Button>
             <Button icon={Plus} onClick={() => openForm(null)} disabled={!canCreate} data-tour="novo-kit">
               Novo kit
             </Button>
@@ -135,6 +145,7 @@ export function RigsTab({ rigs, equipment, onChanged, onCalculate }: { rigs: Rig
           </div>
         </>
       )}
+      {smartOpen && <SmartTelescopeForm open onClose={() => setSmartOpen(false)} onSaved={onChanged} />}
       <SlideOverDrawer
         open={!!draft}
         onClose={() => setDraft(null)}

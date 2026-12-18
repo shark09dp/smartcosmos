@@ -1,13 +1,20 @@
 "use client";
 
-/** Formulário de equipamento em painel lateral. Câmera: escolha no catálogo preenche sensor, resolução e pixel. */
+/** Formulário de equipamento em painel lateral. Escolher no catálogo preenche os dados técnicos de qualquer tipo. */
 import { useEffect, useMemo, useState } from "react";
 import { Banner, Button, Field, Input, Select, SlideOverDrawer, Textarea, useToast } from "@/src/components/ui";
 import { ApiError, api, json } from "@/src/services/http";
-import type { CatalogCamera, Equipment, EquipmentKind } from "@/src/services/types";
+import type { CatalogItem, Equipment, EquipmentKind } from "@/src/services/types";
 import { FIELDS, KIND_LABEL } from "./specs";
 
 type Values = Record<string, string | boolean>;
+
+/** Valores iniciais de um cadastro novo, por tipo. */
+const DEFAULTS: Partial<Record<EquipmentKind, Values>> = { telescope: { reducer_factor: "1" }, eyepiece: { barrel: "1.25" } };
+
+function catalogLabel(c: CatalogItem): string {
+  return [c.model, c.year ? `(${c.year})` : ""].filter(Boolean).join(" ");
+}
 
 function toValues(specs: Record<string, unknown>): Values {
   const out: Values = {};
@@ -46,30 +53,28 @@ export function EquipmentForm({
   const [kind, setKind] = useState<EquipmentKind>(editing?.kind ?? kinds[0]);
   const [name, setName] = useState(editing?.name ?? "");
   const [notes, setNotes] = useState(editing?.notes ?? "");
-  const [values, setValues] = useState<Values>(editing ? toValues(editing.specs) : kinds[0] === "telescope" ? { reducer_factor: "1" } : {});
-  const [catalog, setCatalog] = useState<CatalogCamera[]>([]);
+  const [values, setValues] = useState<Values>(editing ? toValues(editing.specs) : (DEFAULTS[kinds[0]] ?? {}));
+  const [catalogs, setCatalogs] = useState<Partial<Record<EquipmentKind, CatalogItem[]>>>({});
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const catalog = useMemo(() => catalogs[kind] ?? [], [catalogs, kind]);
   useEffect(() => {
-    if (kind === "camera" && open && catalog.length === 0) api<CatalogCamera[]>("/camera-catalog").then(setCatalog).catch(() => undefined);
-  }, [kind, open, catalog.length]);
+    if (!open || editing || catalogs[kind]) return;
+    // Sem catálogo o cadastro continua à mão: a falha não bloqueia nada.
+    api<CatalogItem[]>(`/equipment-catalog?kind=${kind}`)
+      .then((items) => setCatalogs((old) => ({ ...old, [kind]: items })))
+      .catch(() => undefined);
+  }, [kind, open, editing, catalogs]);
 
   const brands = useMemo(() => Array.from(new Set(catalog.map((c) => c.brand))), [catalog]);
 
   const pickCatalog = (id: string) => {
     const c = catalog.find((x) => x.id === id);
     if (!c) return;
-    setValues((v) => ({
-      ...v,
-      sensor_width_mm: String(c.sensor_width_mm),
-      sensor_height_mm: String(c.sensor_height_mm),
-      resolution_x: String(c.resolution_x),
-      resolution_y: String(c.resolution_y),
-      pixel_size_um: String(c.pixel_size_um),
-      catalog_model: c.model,
-    }));
+    setValues({ ...(DEFAULTS[kind] ?? {}), ...toValues(c.specs), ...(kind === "camera" ? { catalog_model: c.model } : {}) });
     if (!name) setName(`${c.brand} ${c.model}`);
+    if (!notes && c.notes) setNotes(c.notes);
   };
 
   const save = async (e: React.FormEvent) => {
@@ -117,7 +122,7 @@ export function EquipmentForm({
               onChange={(e) => {
                 const k = e.target.value as EquipmentKind;
                 setKind(k);
-                setValues(k === "telescope" ? { reducer_factor: "1" } : {});
+                setValues(DEFAULTS[k] ?? {});
               }}
             >
               {kinds.map((k) => (
@@ -128,17 +133,17 @@ export function EquipmentForm({
             </Select>
           </Field>
         )}
-        {kind === "camera" && !editing && catalog.length > 0 && (
-          <Field label="Escolher no catálogo" hint="Preenche sensor, resolução e pixel. Você pode ajustar depois.">
-            <Select defaultValue="" onChange={(e) => pickCatalog(e.target.value)} data-tour="catalogo-camera">
-              <option value="">Minha câmera não está na lista / preencher à mão</option>
+        {!editing && catalog.length > 0 && (
+          <Field label="Escolher no catálogo" hint="Preenche os dados técnicos com os valores do fabricante (e as dicas, em Observações). Você pode ajustar depois.">
+            <Select key={kind} defaultValue="" onChange={(e) => pickCatalog(e.target.value)} data-tour={kind === "camera" ? "catalogo-camera" : undefined}>
+              <option value="">Não está na lista / preencher à mão</option>
               {brands.map((b) => (
                 <optgroup key={b} label={b}>
                   {catalog
                     .filter((c) => c.brand === b)
                     .map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.model}
+                        {catalogLabel(c)}
                       </option>
                     ))}
                 </optgroup>

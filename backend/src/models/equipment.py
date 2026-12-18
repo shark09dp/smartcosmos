@@ -1,12 +1,12 @@
 import uuid
 
-from sqlalchemy import ForeignKey, Integer, Numeric, String
+from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, Timestamps, UUIDPk
 
-EQUIPMENT_KINDS = ("camera", "lens", "telescope", "mount", "filter")
+EQUIPMENT_KINDS = ("camera", "lens", "telescope", "mount", "filter", "eyepiece", "accessory")
 
 
 class EquipmentProfile(UUIDPk, Timestamps, Base):
@@ -34,18 +34,17 @@ class EquipmentRig(UUIDPk, Timestamps, Base):
     filter_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("equipment_profiles.id", ondelete="RESTRICT"))
 
 
-class CameraCatalog(UUIDPk, Base):
-    """Catálogo de câmeras populares (valores nominais do fabricante). Global, só leitura para usuários."""
+class EquipmentCatalog(UUIDPk, Base):
+    """Catálogo global (valores nominais do fabricante), só leitura para usuários. `specs` segue o schema do `kind`
+    (schemas/equipment.py); `smart_telescope` guarda câmera, telescópio e montagem juntos. Carga: services/catalog."""
 
-    __tablename__ = "camera_catalog"
+    __tablename__ = "equipment_catalog"
+    __table_args__ = (UniqueConstraint("kind", "brand", "model", name="uq_equipment_catalog_item"),)
 
-    brand: Mapped[str] = mapped_column(String(40), nullable=False)
-    model: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
-    category: Mapped[str] = mapped_column(String(20), nullable=False)  # dslr | mirrorless | astro
-    sensor_width_mm: Mapped[float] = mapped_column(Numeric(6, 2), nullable=False)
-    sensor_height_mm: Mapped[float] = mapped_column(Numeric(6, 2), nullable=False)
-    resolution_x: Mapped[int] = mapped_column(Integer, nullable=False)
-    resolution_y: Mapped[int] = mapped_column(Integer, nullable=False)
-    pixel_size_um: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
-    cfa_pattern: Mapped[str | None] = mapped_column(String(10))
-    extra: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    brand: Mapped[str] = mapped_column(String(60), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    category: Mapped[str | None] = mapped_column(String(30))
+    year: Mapped[int | None] = mapped_column(Integer)
+    specs: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    notes: Mapped[str | None] = mapped_column(String(300))

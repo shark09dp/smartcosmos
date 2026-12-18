@@ -2,7 +2,7 @@
 
 /** Equipamentos: compõe as abas (a lógica fica em src/features/equipment). */
 import { useEffect, useState } from "react";
-import { Camera, Filter, Focus, Plus, Telescope } from "lucide-react";
+import { Camera, Eye, Filter, Focus, Plus, Telescope } from "lucide-react";
 import { Button, ErrorState, PageHeader, SkeletonCard, Tabs } from "@/src/components/ui";
 import { CalculatorTab } from "@/src/features/equipment/CalculatorTab";
 import { EquipmentForm } from "@/src/features/equipment/EquipmentForm";
@@ -13,7 +13,7 @@ import { useUrlTab } from "@/src/hooks/useUrlTab";
 import { api } from "@/src/services/http";
 import type { Equipment, EquipmentKind, Rig } from "@/src/services/types";
 
-const TABS = ["cameras", "oticas", "montagens", "filtros", "kits", "calculadora"] as const;
+const TABS = ["cameras", "oticas", "montagens", "filtros", "acessorios", "kits", "calculadora"] as const;
 type Tab = (typeof TABS)[number];
 
 const LIST_TABS: Record<string, { kinds: EquipmentKind[]; icon: typeof Camera; empty: string; text: string }> = {
@@ -21,6 +21,12 @@ const LIST_TABS: Record<string, { kinds: EquipmentKind[]; icon: typeof Camera; e
   oticas: { kinds: ["lens", "telescope"], icon: Focus, empty: "Nenhuma lente ou telescópio", text: "Informe a distância focal e a abertura (f/)." },
   montagens: { kinds: ["mount"], icon: Telescope, empty: "Nenhuma montagem", text: "Tripé fixo, rastreador ou equatorial: define quanto tempo você pode expor." },
   filtros: { kinds: ["filter"], icon: Filter, empty: "Nenhum filtro", text: "Opcional. Anti-poluição, dual band, lunar ou solar." },
+  acessorios: {
+    kinds: ["eyepiece", "accessory"],
+    icon: Eye,
+    empty: "Nenhuma ocular ou acessório",
+    text: "Oculares, Barlow, diagonal, adaptadores, máscara de Bahtinov, intervalômetro: tudo o que vai na maleta.",
+  },
 };
 
 export default function EquipamentosPage() {
@@ -50,7 +56,7 @@ export default function EquipamentosPage() {
     <>
       <PageHeader
         title="Equipamentos"
-        subtitle="Cadastre câmera, óticas, montagens e filtros, e combine tudo em kits."
+        subtitle="Cadastre câmeras, óticas, montagens, filtros, oculares e acessórios, e combine tudo em kits."
         actions={
           listTab && (
             <Button icon={Plus} onClick={() => setForm({ kinds: listTab.kinds, editing: null })} data-tour="novo-equipamento">
@@ -68,6 +74,7 @@ export default function EquipamentosPage() {
           { id: "oticas", label: "Óticas" },
           { id: "montagens", label: "Montagens" },
           { id: "filtros", label: "Filtros" },
+          { id: "acessorios", label: "Oculares e acessórios" },
           { id: "kits", label: "Kits", tour: "aba-kits" },
           { id: "calculadora", label: "Calculadora", tour: "aba-calculadora" },
         ]}
