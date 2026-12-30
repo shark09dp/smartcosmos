@@ -74,8 +74,37 @@ def advise_lunar(a: dict, ctx: dict) -> dict:
     return {"preset": "lunar", "params": normalize_params(p), "reasons": reasons, "problems": problems, "next_session": tips[:4]}
 
 
+def advise_planet(a: dict, ctx: dict) -> dict:
+    p, m, q = dict(PRESETS["planet"]), a.get("planet") or {}, ctx.get("quality") or {}
+    gain, frame = q.get("noise_gain") or 1.0, q.get("winner") == "frame"
+    why = "; ".join(q.get("reasons") or []).rstrip(".")
+    problems, tips = [], []
+    reasons = {"preset": "Preset Planeta: fundo preto, disco pequeno e muito detalhe fino.",
+               "saturation": "A cor parte da cor típica do planeta, porque câmera planetária grava sem balanço de branco."}
+    if frame:
+        p["deconvolution"], p["denoise"], p["denoise_strength"] = 0.35, "wavelet", 0.5
+        problems.append(_problem("best_frame", "warning", "O melhor quadro venceu a soma", f"Motivo: {why}.", "O tratamento parte do melhor quadro, com nitidez moderada."))
+    else:
+        p["deconvolution"] = 0.9 if gain >= 10 else 0.7 if gain >= 5 else 0.5
+        problems.append(_problem("stack_ok", "success", "A soma dos quadros venceu o melhor quadro", (why or "ruído menor").capitalize() + ".", "Dá para recuperar bastante nitidez."))
+    reasons["deconvolution"] = f"Ruído {_fmt(gain)}x menor que o de um quadro: nitidez {_fmt(p['deconvolution'], 2)}."
+    if (m.get("dispersion_px") or 0) > 0.5:
+        problems.append(_problem("dispersion", "info", "Cores deslocadas pela atmosfera", f"Vermelho e azul fora do lugar em até {_fmt(m['dispersion_px'])} px.", "Os canais são realinhados antes da nitidez."))
+        tips.append("Filme quando o planeta estiver alto no céu: há menos atmosfera no caminho.")
+    if (m.get("clipped_pct") or 0) > 0.5:
+        p["stretch"] = 0.35
+        problems.append(_problem("moon_clipped", "warning", "Planeta estourado", f"{_fmt(m['clipped_pct'])}% sem detalhe.", "Brilho menor. O que estourou na captura não volta."))
+    if (m.get("diameter_px") or 999) < 80:
+        tips.append("Use uma Barlow 2x ou 3x: o planeta está pequeno no quadro.")
+    tips += ["Grave em SER ou AVI sem compressão, com recorte (ROI) em volta do planeta para ganhar quadros por segundo.",
+             "Faça vídeos de 1 a 2 minutos e fique com 10% a 30% dos quadros."]
+    return {"preset": "planet", "params": normalize_params(p), "reasons": reasons, "problems": problems, "next_session": tips[:4]}
+
+
 def advise(a: dict, ctx: dict | None = None) -> dict:
     ctx = ctx or {}
+    if a.get("kind") == "planet":
+        return advise_planet(a, ctx)
     if a.get("kind") == "lunar":
         return advise_lunar(a, ctx)
     preset, why_preset = choose_preset(a, ctx)

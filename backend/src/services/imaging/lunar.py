@@ -108,7 +108,7 @@ def find_disk(lum: np.ndarray) -> dict | None:
     if fit is None:
         return None
     cx, cy, r, near = fit
-    if r < 0.03 * min(hs, ws):  # estrela inchada ou planeta: sem superfície para alinhar
+    if r < MIN_RADIUS_FRAC * min(hs, ws):  # estrela inchada ou planeta: sem superfície para alinhar
         return None
     # O limbo cobre um bom arco do círculo, e o brilho despenca ao cruzá-lo (nebulosa e galáxia caem devagar).
     ang = np.arctan2(pts[near, 1] - cy, pts[near, 0] - cx)
@@ -455,14 +455,14 @@ def _deconvolve(l: np.ndarray, sigma: float, iters: int) -> np.ndarray:
     return est
 
 
-def sharpen(l: np.ndarray, strength: float, noise: float) -> np.ndarray:
+def sharpen(l: np.ndarray, strength: float, noise: float, psf: float = 1.5) -> np.ndarray:
     """Deconvolução leve e realce por escalas, com limiar de ruído na escala fina e trava contra halos: nenhum pixel
     passa dos extremos da vizinhança original além de uma folga pequena."""
     import cv2
 
     if strength <= 0:
         return l
-    x = _deconvolve(l, 1.5, int(round(4 + 14 * strength)))
+    x = _deconvolve(l, psf, int(round(4 + 14 * strength)))
     p = x
     add = np.zeros_like(l)
     for s, gain, nz in ((1.0, 0.9, 0.6), (2.0, 0.9, 0.35), (4.0, 0.5, 0.0), (8.0, 0.2, 0.0)):
@@ -480,32 +480,46 @@ def sharpen(l: np.ndarray, strength: float, noise: float) -> np.ndarray:
     return np.clip(x, np.maximum(lo - slack, 0), hi + slack)
 
 
-def treat(img: np.ndarray, params: dict, progress: Progress | None = None, noise: float = 0.0, scale: float = 1.0) -> tuple[np.ndarray, dict]:
+def treat(img: np.ndarray, params: dict, progress: Progress | None = None, noise: float = 0.0, scale: float = 1.0,
+          region: dict | None = None, psf: float = 1.5) -> tuple[np.ndarray, dict]:
     """Tratamento "Lua": cor neutra, nitidez, exposição pelo disco (sem estourar), contraste, cor mineral e céu preto.
 
-    `noise`: ruído por pixel da imagem de entrada; `scale`: redução da prévia (a nitidez acompanha)."""
+    `noise`: ruído por pixel da imagem de entrada; `scale`: redução da prévia (a nitidez acompanha).
+    `region`: {disk, mask, color} já medidos (planetas); sem disco na imagem (mosaico, close), vale a área iluminada."""
     p = progress or (lambda _s, _f: None)
     x = np.clip(img.astype(np.float32), 0, None)
     lum = np.ascontiguousarray(x.mean(axis=2))
-    d = find_disk(lum)
-    if d is None:
-        raise StackError("Não encontrei a Lua nesta imagem. Use um preset de céu profundo.")
     h, w = lum.shape
+    d = region["disk"] if region else find_disk(lum)
+    close = d is None   # só uma parte da Lua: sem limbo para proteger e, talvez, sem céu para medir
+    if close:
+        d = {"cx": w / 2, "cy": h / 2, "r": 2.0 * float(np.hypot(w, h))}
     yy, xx = np.ogrid[0:h, 0:w]
     rr2 = (xx - d["cx"]) ** 2 + (yy - d["cy"]) ** 2
-    mask = lit_mask(lum, d["cx"], d["cy"], d["r"])
+    if region:
+        mask = region["mask"]
+    elif close:
+        mask = _blur(lum, 3.0) > 0.3 * float(np.percentile(lum, 99))
+    else:
+        mask = lit_mask(lum, d["cx"], d["cy"], d["r"])
+    if mask.sum() < 50:
+        raise StackError("Não encontrei uma área iluminada nesta imagem. Use um preset de céu profundo.")
     sky = rr2 > (1.05 * d["r"]) ** 2
-    if sky.sum() < 50:
+    if close:
+        sky = (lum > 0) & (_blur(lum, 3.0) < 0.05 * float(np.percentile(lum, 99)))
+    elif sky.sum() < 50:
         sky = lum <= np.percentile(lum, 5)
     report: dict = {"method": "lunar", "gradient": "none", "denoise": "none", "color_calibration": "none"}
     p("Neutralizando a cor", 0.15)
-    x = np.clip(x - np.median(x[sky], axis=0), 0, None)
-    if x.shape[2] == 3:
+    if sky.sum() >= 50:   # close sem céu: não há preto de referência para descontar
+        x = np.clip(x - np.median(x[sky], axis=0), 0, None)
+    target = (region or {}).get("color") or (1.0, 1.0, 1.0)
+    if x.shape[2] == 3 and not (region and not region.get("color")):
         med = np.median(x[mask], axis=0)
-        factors = float(med.mean()) / np.maximum(med, 1e-6)
+        factors = float(med.mean()) / np.maximum(med, 1e-6) * np.asarray(target) / float(np.mean(target))
         x = x * factors.astype(np.float32)
         report["color_factors"] = [round(float(f / factors[1]), 3) for f in factors]
-        report["color_calibration"] = "lunar"
+        report["color_calibration"] = "typical" if region else "lunar"
     if params["denoise"] != "none" and params["denoise_strength"] > 0:
         p("Reduzindo o ruído", 0.3)
         from .process import denoise
@@ -516,7 +530,7 @@ def treat(img: np.ndarray, params: dict, progress: Progress | None = None, noise
     p("Recuperando a nitidez", 0.5)
     lum = np.ascontiguousarray(x.mean(axis=2))
     amount = float(params["deconvolution"]) * float(np.clip(scale, 0.35, 1.0))
-    sharp = sharpen(lum, amount, noise)
+    sharp = sharpen(lum, amount, noise, psf)
     # Cor falsa no limbo (aberração cromática): a cor some aos poucos na borda, onde não há informação confiável.
     ratio = (sharp / np.maximum(lum, 1e-5))[..., None]
     rr = np.sqrt(rr2, dtype=np.float32)
@@ -536,7 +550,7 @@ def treat(img: np.ndarray, params: dict, progress: Progress | None = None, noise
     p("Contraste e cor", 0.85)
     if params["local_contrast"] > 0:
         m = np.ascontiguousarray(y.mean(axis=2))
-        base = _blur(m, max(4.0, d["r"] / 25))
+        base = _blur(m, float(np.clip(d["r"] / 25, 4.0, 80.0)))
         local = np.clip(m + float(params["local_contrast"]) * 0.8 * (m - base) * keep_color[..., 0], 0, 1)
         y = y * (local / np.maximum(m, 1e-4))[..., None]
     m = np.clip(y.mean(axis=2, keepdims=True), 0, 1)
@@ -545,5 +559,5 @@ def treat(img: np.ndarray, params: dict, progress: Progress | None = None, noise
     if y.shape[2] == 3:
         m = y.mean(axis=2, keepdims=True)
         y = m + (y - m) * float(params["saturation"])
-    report["radius_px"] = round(d["r"], 1)
+    report["radius_px"] = None if close else round(d["r"], 1)
     return np.clip(y, 0, 1).astype(np.float32), report

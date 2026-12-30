@@ -13,7 +13,8 @@ import { ApiError, api, fileUrl, json } from "@/src/services/http";
 import type { Job, ProcessParams, ProcessingOptions } from "@/src/services/types";
 import { formatDateTime } from "@/src/utils/format";
 import { AdvicePanel } from "./AdvicePanel";
-import { FORMAT_LABEL, LUNAR_LABEL } from "./labels";
+import { FORMAT_LABEL, LUNAR_LABEL, PLANET_LABEL } from "./labels";
+import { ReviewPanel } from "./ReviewPanel";
 import { JobCard } from "./JobCard";
 
 const COLOR_OPTIONS: { key: ProcessParams["color_calibration"]; label: string }[] = [
@@ -46,9 +47,12 @@ export function ProcessTab({ jobs, options, stackId, setStackId, refresh }: {
     return <EmptyState icon={Wand2} title="Nada para tratar ainda" text="O tratamento parte de um empilhamento concluído. Empilhe os lights na aba Empilhar." help="processar/tratamento-auto-cosmos" />;
   }
 
-  // Resultado da Lua só combina com o preset Lua (e vice-versa). Resultados antigos não dizem o método: mostram todos.
-  const lunar = stack.result.mode === "lunar";
-  const presets = options.presets.filter((p) => !stack.result.mode || (p.key === "lunar") === lunar);
+  // Cada método só combina com um preset (mesma regra da API). Resultados antigos não dizem o método: mostram todos.
+  const mode = stack.result.mode;
+  const needed = mode === "planetary" ? (stack.result.planetary?.surface ? "lunar" : "planet") : mode === "lunar" || mode === "mosaic" ? "lunar" : null;
+  const lunar = needed !== null; // superfície: Lua ou planeta, sem os passos de céu profundo
+  const names = needed === "planet" ? PLANET_LABEL : LUNAR_LABEL;
+  const presets = options.presets.filter((p) => (needed ? p.key === needed : p.key !== "planet" && (!mode || p.key !== "lunar")));
   const active = presets.some((p) => p.key === preset) ? preset : presets[0].key;
   const values = active === preset ? params : presets[0].params;
   const winner = stack.result.quality?.winner ?? "stack";
@@ -83,6 +87,13 @@ export function ProcessTab({ jobs, options, stackId, setStackId, refresh }: {
     setParams(recommended);
     toast.success("Tratamento recomendado aplicado. Gerando a prévia…");
     run(true, { preset: key, params: recommended });
+  };
+
+  const applyReview = (key: string, next: ProcessParams) => {
+    setPreset(key);
+    setParams(next);
+    toast.success("Ajustes da avaliação aplicados. Gerando a prévia…");
+    run(true, { preset: key, params: next });
   };
 
   const check = lastPreview?.result.report?.quality;
@@ -130,6 +141,7 @@ export function ProcessTab({ jobs, options, stackId, setStackId, refresh }: {
                   : "Sem partes estouradas nem cor falsa em relação à foto sem tratamento."}
             </Banner>
           )}
+          {lastPreview && <ReviewPanel key={lastPreview.id} treated={lastPreview} jobs={jobs} onApply={applyReview} refresh={refresh} />}
           {stack.urls.frame && lastPreview?.urls.after && (
             <details className="text-sm">
               <summary className="cursor-pointer text-ink-muted">Comparar com a melhor foto sozinha</summary>
@@ -197,8 +209,8 @@ export function ProcessTab({ jobs, options, stackId, setStackId, refresh }: {
           </Field>
             </>
           )}
-          <Slider label={lunar ? LUNAR_LABEL.deconvolution : "Deconvolução (nitidez)"} value={values.deconvolution} min={0} max={1} onChange={(v) => set("deconvolution", v)} format={pct} />
-          <Slider label={lunar ? LUNAR_LABEL.stretch : "Stretch (brilho das partes fracas)"} value={values.stretch} min={0} max={1} onChange={(v) => set("stretch", v)} format={pct} />
+          <Slider label={lunar ? names.deconvolution : "Deconvolução (nitidez)"} value={values.deconvolution} min={0} max={1} onChange={(v) => set("deconvolution", v)} format={pct} />
+          <Slider label={lunar ? names.stretch : "Stretch (brilho das partes fracas)"} value={values.stretch} min={0} max={1} onChange={(v) => set("stretch", v)} format={pct} />
           {!lunar && (
             <>
           <Slider label="Nível do fundo do céu" value={values.background_level} min={0.03} max={0.3} step={0.01} onChange={(v) => set("background_level", v)} format={pct} />
@@ -222,7 +234,7 @@ export function ProcessTab({ jobs, options, stackId, setStackId, refresh }: {
           )}
           <Slider label="Contraste local" value={values.local_contrast} min={0} max={1} onChange={(v) => set("local_contrast", v)} format={pct} />
           <Slider label="Contraste" value={values.contrast} min={0} max={0.6} onChange={(v) => set("contrast", v)} format={pct} />
-          <Slider label={lunar ? LUNAR_LABEL.saturation : "Saturação"} value={values.saturation} min={0} max={2.5} onChange={(v) => set("saturation", v)} format={(v) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}×`} />
+          <Slider label={lunar ? names.saturation : "Saturação"} value={values.saturation} min={0} max={2.5} onChange={(v) => set("saturation", v)} format={(v) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}×`} />
           {!lunar && (
             <>
           <Slider label="Remoção do verde (SCNR)" value={values.scnr} min={0} max={1} onChange={(v) => set("scnr", v)} format={pct} />

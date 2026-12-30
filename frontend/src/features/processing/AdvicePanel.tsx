@@ -112,7 +112,7 @@ export function AdvicePanel({ stackId, onApply }: { stackId: string; onApply: (p
           <Stethoscope className="h-4 w-4" aria-hidden /> Diagnóstico da imagem
         </h2>
         <div className="flex flex-wrap gap-2">
-          {data.analysis?.kind !== "lunar" && (
+          {data.analysis?.kind !== "lunar" && data.analysis?.kind !== "planet" && (
             <Button variant="ghost" icon={Crosshair} onClick={openSolve} disabled={analyzing}>
               Definir alvo
             </Button>

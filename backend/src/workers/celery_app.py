@@ -14,7 +14,7 @@ from kombu import Queue
 
 from ..core.config import settings
 
-celery_app = Celery("smartcosmos", broker=settings.REDIS_URL, backend=settings.REDIS_URL, include=["src.workers.tasks", "src.workers.processing_tasks"])
+celery_app = Celery("smartcosmos", broker=settings.REDIS_URL, backend=settings.REDIS_URL, include=["src.workers.tasks", "src.workers.processing_tasks", "src.workers.visual_tasks"])
 
 celery_app.conf.update(
     task_queues=(Queue("light"), Queue("heavy"), Queue("ai")),
@@ -31,6 +31,8 @@ celery_app.conf.update(
         "src.workers.processing_tasks.analyze_frame": {"queue": "light"},
         "src.workers.processing_tasks.run_stack": {"queue": "heavy"},
         "src.workers.processing_tasks.run_copilot": {"queue": "ai"},
+        "src.workers.visual_tasks.run_photo_review": {"queue": "ai"},
+        "src.workers.visual_tasks.run_creative": {"queue": "ai"},
         "src.workers.processing_tasks.run_analysis": {"queue": "light"},
         "src.workers.processing_tasks.clean_tmp": {"queue": "light"},
         "src.workers.processing_tasks.apply_raw_retention": {"queue": "light"},

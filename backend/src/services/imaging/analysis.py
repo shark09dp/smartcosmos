@@ -171,6 +171,24 @@ def analyze(img: np.ndarray, scale_arcsec: float | None = None) -> dict:
     return out
 
 
+def analyze_planet(img: np.ndarray, scale_arcsec: float | None = None) -> dict:
+    """Planeta: tamanho, pontos estourados, cor e o deslocamento entre os canais (dispersão da atmosfera)."""
+    from . import planetary
+
+    h, w, c = img.shape
+    out = {"kind": "planet", "width": w, "height": h, "channels": c, "scale_arcsec": scale_arcsec, "fov_deg": None,
+           "stars": {}, "signal": {}, "gradient": {}, "astrometry": {}, "planet": None}
+    lum = np.ascontiguousarray(img.mean(axis=2), np.float32)
+    d = planetary.locate(lum)
+    if d is None:
+        return out
+    _, shifts = planetary.align_channels(img)
+    mask = planetary._bright(lum)
+    out["planet"] = {"diameter_px": round(d["diameter"], 1), "clipped_pct": round(float(np.mean(lum[mask] >= 0.95)) * 100, 3),
+                     "sharpness": round(planetary.detail(lum, mask), 5), "dispersion_px": max(shifts) if shifts else 0.0}
+    return out
+
+
 def analyze_lunar(img: np.ndarray, scale_arcsec: float | None = None) -> dict:
     """Medidas que importam na Lua (linear): tamanho, fase, cor, pontos estourados e nitidez."""
     from . import lunar

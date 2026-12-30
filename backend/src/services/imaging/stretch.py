@@ -73,7 +73,9 @@ def save_jpeg(img: np.ndarray, path: str | Path, max_side: int, quality: int = 8
     from PIL import Image
 
     arr = to_uint8(img)
-    im = Image.fromarray(arr if arr.ndim == 3 else arr, "RGB" if arr.ndim == 3 else "L")
+    if arr.ndim == 3 and arr.shape[2] == 1:   # câmera mono
+        arr = arr[..., 0]
+    im = Image.fromarray(arr, "RGB" if arr.ndim == 3 else "L")
     im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     im.save(path, "JPEG", quality=quality, optimize=True)

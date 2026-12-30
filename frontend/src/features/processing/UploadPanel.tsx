@@ -10,7 +10,7 @@ import { Banner, Button, Card, Field, ProgressBar, Select, cn } from "@/src/comp
 import { ApiError, uploadResumable } from "@/src/services/http";
 import type { Frame, FrameType } from "@/src/services/types";
 import { formatBytes } from "@/src/utils/format";
-import { FRAME_TYPES } from "./labels";
+import { FRAME_TYPES, VIDEO_EXTS } from "./labels";
 
 interface Item {
   key: string;
@@ -23,7 +23,7 @@ interface Item {
 
 const PARALLEL = 2;
 
-export function UploadPanel({ sessionId, exts, maxMb, onUploaded }: { sessionId: string; exts: string[]; maxMb: number; onUploaded: () => void }) {
+export function UploadPanel({ sessionId, exts, maxMb, maxVideoMb, onUploaded }: { sessionId: string; exts: string[]; maxMb: number; maxVideoMb: number; onUploaded: () => void }) {
   const [type, setType] = useState<FrameType>("light");
   const [items, setItems] = useState<Item[]>([]);
   const [drag, setDrag] = useState(false);
@@ -59,7 +59,15 @@ export function UploadPanel({ sessionId, exts, maxMb, onUploaded }: { sessionId:
     const now = Date.now();
     const fresh: Item[] = list.map((file, i) => {
       const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-      const bad = !exts.includes(ext) ? "Formato não suportado." : file.size > maxMb * 1024 * 1024 ? `Maior que ${maxMb} MB.` : undefined;
+      const video = VIDEO_EXTS.includes(ext);
+      const limit = video ? maxVideoMb : maxMb;
+      const bad = !exts.includes(ext)
+        ? "Formato não suportado."
+        : video && type !== "light"
+          ? "Vídeo só entra como Light."
+          : file.size > limit * 1024 * 1024
+            ? `Maior que ${limit} MB.`
+            : undefined;
       return { key: `${now}-${i}-${file.name}`, file, type, progress: 0, state: bad ? "error" : "waiting", error: bad };
     });
     setItems((cur) => [...fresh, ...cur.filter((i) => i.state === "sending" || i.state === "waiting" || i.state === "error")].slice(0, 500));
@@ -91,7 +99,7 @@ export function UploadPanel({ sessionId, exts, maxMb, onUploaded }: { sessionId:
             ))}
           </Select>
         </Field>
-        <p className="pb-6 text-xs text-ink-faint">RAW da câmera (CR2, CR3, NEF, ARW, DNG...), FITS, TIFF ou JPG · até {maxMb} MB por arquivo</p>
+        <p className="pb-6 text-xs text-ink-faint">RAW da câmera (CR2, CR3, NEF, ARW, DNG...), FITS, TIFF ou JPG, até {maxMb} MB. Vídeo de planeta ou da Lua (SER, AVI, MP4, MOV), até {maxVideoMb} MB.</p>
       </div>
       <div
         onDragOver={(e) => {

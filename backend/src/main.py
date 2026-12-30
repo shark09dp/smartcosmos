@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api import (
     admin_ai_routes, admin_routes, auth_routes, equipment_routes, help_routes, me_routes, notification_routes, processing_routes, sky_routes,
-    system_routes,
+    system_routes, visual_routes,
 )
 from .core.config import settings
 
@@ -30,7 +30,7 @@ app.add_middleware(
 )
 
 API = "/api/v1"
-for module in (system_routes, auth_routes, me_routes, equipment_routes, sky_routes, notification_routes, processing_routes, help_routes,
+for module in (system_routes, auth_routes, me_routes, equipment_routes, sky_routes, notification_routes, processing_routes, visual_routes, help_routes,
                admin_routes, admin_ai_routes):
     app.include_router(module.router, prefix=API)
 

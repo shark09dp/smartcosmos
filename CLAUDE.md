@@ -75,7 +75,7 @@ Ponto de partida: [ARCHITECTURE.md](ARCHITECTURE.md); detalhes no README de cada
 
 ### IA
 11. Uma chave **do sistema** por provedor (Gemini, Claude), cadastrada pelo admin. Toda chamada passa por `services/ai/router.generate_for_task` (roteamento por tarefa, fallback, teto mensal, chave geral de desligar, registro de uso).
-12. A IA só **reescreve fatos calculados** (diagnóstico determinístico). Toda saída de IA aparece marcada como gerada por IA.
+12. A IA só **reescreve fatos calculados** (diagnóstico determinístico). Toda saída de IA aparece marcada como gerada por IA. Exceção (D-012): a avaliação visual vê a foto e **sugere** ajustes, limitados pelo código e aplicados só com o clique; no modo criativo a IA nunca redesenha o astro.
 
 ### Frontend
 13. Só componentes de `components/ui`; cores só por tokens (`bg-surface`, `text-ink`, `border-line`, `success|warning|danger|info|neutral`). Nada de cor fixa: o **modo vermelho** (tecla R) precisa cobrir 100% das telas.
@@ -135,6 +135,7 @@ Decisões de produto ou jurídicas vão em `docs/DECISOES.md`; pendências em `d
 - **Fase 4 (concluída):** empilhamento com calibração e rejeição, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA.
 - **Melhorias maiores (2026-12-18, na `develop`):** tratamento inteligente (análise, recomendação, plate solving e cor fotométrica, IA que explica), debayer MHC, drizzle, várias noites, upload retomável, retenção dos originais, alvos personalizados, lembretes no sino, faixa do eclipse, Copiloto da noite, tour, Pergunte ao manual e ficha em PDF. Pendências em BL-011 e BL-013.
 - **Processamento lunar (2026-12-30, em `feat/processamento-lunar`):** método próprio para a Lua, conferência antes de empilhar, comparação com a melhor foto (D-011) e configuração recomendada do Gemini. Pendências em BL-014.
+- **Vídeo planetário, mosaico, avaliação visual e modo criativo (2026-12-30, em `feat/planetas-mosaico-ia-visual`):** D-012. Pendências em BL-014.
 
 ## 8. Pontos em aberto
 - Adaptador do GraXpert validado com os modelos reais, mas a IA é lenta só com CPU; o diagnóstico e a recomendação de tratamento precisam de ajuste com sessões reais (BL-013).

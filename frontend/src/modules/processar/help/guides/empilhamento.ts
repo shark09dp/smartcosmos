@@ -10,9 +10,13 @@ const blocks: HelpBlock[] = [
     rows: [
       ["Lua", "Pelo disco e por regiões da superfície; usa só as fotos mais nítidas de uma mesma exposição", "Lua inteira no quadro"],
       ["Céu profundo", "Pelas estrelas", "Nebulosas, galáxias, aglomerados, Via Láctea"],
-      ["Melhor foto", "Não empilha: escolhe a melhor foto e deixa pronta para tratar", "Planetas (ainda sem empilhamento próprio) ou quando o empilhamento não ajuda"],
+      ["Mosaico da Lua", "Encaixa partes diferentes da Lua pelos detalhes da superfície e iguala o brilho", "Lua maior que o quadro, fotografada em pedaços"],
+      ["Vídeo ou planeta", "Mede todos os quadros, fica com os mais nítidos (30% é o padrão) e alinha pelo planeta", "Júpiter, Saturno, Marte, Vênus e closes da Lua em vídeo"],
+      ["Melhor foto", "Não empilha: escolhe a melhor foto e deixa pronta para tratar", "Quando o empilhamento não ajuda"],
     ],
   },
+  { type: "callout", kind: "tip", title: "Como fotografar para o mosaico", text: "Cubra **todos os lados** da Lua, com pelo menos 30% de sobreposição entre uma foto e a vizinha, e a mesma exposição em todas. Se todas cortarem o mesmo lado, o mosaico não ganha área e o sistema usa a melhor foto." },
+  { type: "callout", kind: "tip", title: "Como gravar um planeta", text: "Grave de 1 a 3 minutos (Júpiter gira rápido: não passe de 2), de preferência em **SER** ou **AVI** sem compressão, com exposição curta e o planeta sem estourar. MP4 e MOV funcionam, mas a compressão apaga detalhe fino." },
   {
     type: "flow",
     nodes: [

@@ -43,7 +43,7 @@ Decisões de arquitetura e de licenciamento já tomadas. Cada entrada diz o que 
 
 ## D-006 — Privacidade nos prompts de IA (2026-12-16)
 - O prompt recebe apenas métricas e EXIF **sem GPS e sem número de série**.
-- A imagem só é enviada no recurso visual opcional, com consentimento.
+- A imagem só é enviada no recurso visual opcional, com consentimento. **(Revisto pela D-012: o clique no recurso basta.)**
 - Agora o Gemini gratuito é aceitável, porque os dados enviados são só os do próprio dono. No plano gratuito, o Google pode usar os dados para treinamento e revisão humana.
 - Para outros usuários, é obrigatório usar plano pago (ver **BL-002**).
 
@@ -99,3 +99,12 @@ Decisões de arquitetura e de licenciamento já tomadas. Cada entrada diz o que 
 - **Exposições diferentes da Lua não se misturam**, e flats estourados são ignorados com aviso.
 - **O tratamento continua por algoritmo, sem IA que gera imagem:** ela pode inventar crateras e estrelas. Qualquer uso futuro de edição por IA será separado do resultado real e marcado (BL-014).
 - **Gemini gratuito:** relatório e tratamento com `gemini-helium`; tarefas simples com `gemini-3.5-flash-lite`. O teste de modelos envia só um texto mínimo.
+
+## D-012 — Foto enviada à IA, avaliação visual e modo criativo (2026-12-30)
+- **Decisão do dono (2026-12-30):** as fotos podem ser enviadas ao Google. Revê a parte da D-006 que exigia consentimento à parte. A tela avisa, e só o clique em "Avaliar com IA" ou na limpeza do modo criativo envia a foto.
+- **O que continua proibido enviar:** GPS, local, número de série e nome de arquivo. A foto é reduzida e regravada sem EXIF.
+- **Avaliação visual (`photo_review`):** a IA vê a foto e sugere valores. Só entram ajustes que existem no preset, dentro da faixa e com passo máximo, e só com o clique da pessoa. Quem trata é o algoritmo. É uma exceção à regra "a IA só reescreve fatos", e o texto sai marcado como gerado por IA.
+- **Modo criativo (`creative_image`):** separado do tratamento. A IA nunca redesenha o astro: gera só o fundo, ou edita só as áreas marcadas; se mudar o resto, a edição é recusada.
+- **Custo:** imagem só com chave paga. Cada uma é registrada com o preço do modelo e conta no teto mensal.
+- **Plano gratuito:** o Google pode usar o que é enviado. Aceito só para as fotos do dono; para outras pessoas, plano pago (BL-002).
+- **Vídeo planetário e mosaico:** implementação nossa, sem dependência nova. O planetário foi validado só com vídeo sintético (BL-014). Revê a D-011, que deixava planetas em "melhor foto".

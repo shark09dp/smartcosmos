@@ -19,8 +19,21 @@ PRESETS: dict[str, dict] = {
     # local_contrast, contrast e saturation (cor mineral); o resto fica desligado.
     "lunar": {**_BASE, "gradient": "none", "gradient_strength": 0.0, "color_calibration": "none", "deconvolution": 0.6, "stretch": 0.5,
               "denoise": "none", "denoise_strength": 0.3, "local_contrast": 0.3, "contrast": 0.2, "saturation": 1.3, "crop_pct": 0.0},
+    # Planetas: mesmos passos da Lua, com a cor típica do planeta e os canais realinhados (services/imaging/planetary.py).
+    "planet": {**_BASE, "gradient": "none", "gradient_strength": 0.0, "color_calibration": "none", "deconvolution": 0.7, "stretch": 0.5,
+               "denoise": "none", "denoise_strength": 0.3, "local_contrast": 0.1, "contrast": 0.15, "saturation": 1.3, "crop_pct": 0.0},
 }
-PRESET_LABELS = {"natural": "Natural", "nebula": "Nebulosa", "galaxy": "Galáxia", "milky_way": "Via Láctea", "lunar": "Lua"}
+# Cada método de empilhamento só combina com uma família de presets (None: resultado antigo, aceita todos).
+SURFACE_PRESETS = ("lunar", "planet")
+PRESET_LABELS = {"natural": "Natural", "nebula": "Nebulosa", "galaxy": "Galáxia", "milky_way": "Via Láctea", "lunar": "Lua", "planet": "Planeta"}
+
+
+def required_preset(result: dict) -> str | None:
+    """Preset obrigatório de um resultado: "lunar" (Lua, mosaico, close em vídeo), "planet" ou None (céu profundo)."""
+    mode = (result or {}).get("mode")
+    if mode == "planetary":
+        return "lunar" if ((result.get("planetary") or {}).get("surface")) else "planet"
+    return "lunar" if mode in ("lunar", "mosaic") else None
 
 
 def resolve_params(preset: str, overrides: dict | None) -> dict:

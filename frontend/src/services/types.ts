@@ -106,7 +106,7 @@ export interface AIProviderInfo {
   paid_tier_confirmed: boolean;
   monthly_budget_usd: number | null;
   month_cost_usd: number;
-  available_models: { id: string; label: string; status?: "ok" | "busy" | "no_quota" | "blocked" | "error"; checked_at?: string }[];
+  available_models: { id: string; label: string; kind?: "text" | "image"; status?: "ok" | "busy" | "no_quota" | "blocked" | "error" | "untested"; checked_at?: string }[];
   last_test_at: string | null;
   last_test_ok: boolean | null;
   last_test_message: string | null;
@@ -361,6 +361,7 @@ export interface FrameMetrics {
   std?: number | null;
   /** Disco da Lua (null = não há; ausente = medida antiga). */
   disk?: { radius_px: number; cut_pct: number; lit_pct: number; sharpness: number; clipped_pct: number } | null;
+  video?: { frames: number; fps: number | null; duration_s: number | null; found_pct: number; diameter_px: number | null; clipped_pct: number; surface: boolean };
 }
 
 export interface Frame {
@@ -416,10 +417,10 @@ export interface Diagnosis {
   ready_to_stack: boolean;
 }
 
-export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai" | "night_copilot";
+export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai" | "night_copilot" | "photo_review" | "creative";
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
-export type StackMode = "lunar" | "deep_sky" | "single";
+export type StackMode = "lunar" | "mosaic" | "planetary" | "deep_sky" | "single";
 
 /** Conferência antes de empilhar: método sugerido, fotos previstas e avisos. */
 export interface Preflight {
@@ -436,6 +437,27 @@ export interface Preflight {
   can_start: boolean;
   needs_confirmation: boolean;
   pending: number;
+}
+
+/** Avaliação visual feita pela IA. `params` já vem limitado às faixas do preset. */
+export interface PhotoReview {
+  summary: string;
+  score: number | null;
+  better: "tratada" | "sem_tratamento" | "iguais" | null;
+  strengths: string[];
+  issues: { title: string; where: string; severity: "leve" | "media" | "grave"; detail: string }[];
+  adjustments: { param: string; label: string; current: number; value: number; reason: string }[];
+  params: Partial<ProcessParams>;
+  next_capture: string;
+  model?: string;
+}
+
+export interface CreativeOptions {
+  formats: { key: string; label: string; size: [number, number] }[];
+  styles: { key: string; label: string; colors: string[] }[];
+  targets: { key: string; label: string }[];
+  ai_images: boolean;
+  ai_images_reason: string | null;
 }
 
 /** Empilhamento x melhor foto. */
@@ -471,6 +493,9 @@ export interface Job {
     quality?: StackQuality;
     not_sharp?: string[];
     lunar?: { correlation?: number; seeing_px?: number; radius_px?: number };
+    planetary?: { frames_total: number; frames_used: number; frames_bad: number; surface: boolean; upscale?: number };
+    mosaic?: { panels: number; area_gain: number; residual_px: number };
+    review?: PhotoReview;
     report?: {
       gradient?: string; denoise?: string; color_factors?: number[] | null; export_size?: [number, number]; source?: "stack" | "frame";
       quality?: { issues: string[]; softened?: boolean; first_issues?: string[] };
@@ -546,7 +571,7 @@ export interface StackAnalysis {
   stars: { fwhm_px: number | null; fwhm_arcsec: number | null; elongation: number | null; count_per_mp: number | null };
   signal: { object_snr: number | null; extended_area_pct: number | null; dynamic_range: number | null };
   gradient: { amplitude_pct: number | null; brightest_side: string };
-  kind?: "lunar";
+  kind?: "lunar" | "planet";
   hints?: SolveHints;
   astrometry?: { summary?: PlateSolve; error?: string; file?: string };
 }
@@ -568,6 +593,7 @@ export interface ProcessingOptions {
   formats: string[];
   supported_exts: string[];
   max_upload_mb: number;
+  max_video_mb: number;
   max_lights_per_stack: number | null;
   max_export_px: number | null;
   noncommercial_allowed: boolean;

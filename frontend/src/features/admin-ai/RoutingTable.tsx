@@ -15,6 +15,8 @@ export const TASK_LABEL: Record<string, string> = {
   session_advice: "Copiloto da noite (planejador)",
   treatment_advice: "Assistente de tratamento",
   help_answer: "Pergunte ao manual",
+  photo_review: "Avaliação visual da foto",
+  creative_image: "Modo criativo (imagem, chave paga)",
 };
 
 export function RoutingTable({ initial, plans, providers, tasks }: { initial: RoutingRow[]; plans: Plan[]; providers: AIProviderInfo[]; tasks: string[] }) {
@@ -23,7 +25,8 @@ export function RoutingTable({ initial, plans, providers, tasks }: { initial: Ro
   const [saving, setSaving] = useState(false);
 
   const find = (task: string, plan: string) => rows.find((r) => r.task === task && r.plan_code === plan);
-  const modelsOf = (prov: ProviderName | null) => providers.find((p) => p.provider === prov)?.available_models ?? [];
+  const modelsOf = (prov: ProviderName | null, task: string) =>
+    (providers.find((p) => p.provider === prov)?.available_models ?? []).filter((m) => (m.kind === "image") === (task === "creative_image"));
 
   const patch = (task: string, plan: string, change: Partial<RoutingRow>) =>
     setRows((rs) => {
@@ -47,11 +50,11 @@ export function RoutingTable({ initial, plans, providers, tasks }: { initial: Ro
     }
   };
 
-  const modelSelect = (prov: ProviderName | null, value: string | null, onChange: (v: string) => void, label: string) => {
-    const models = modelsOf(prov);
+  const modelSelect = (task: string, prov: ProviderName | null, value: string | null, onChange: (v: string) => void, label: string) => {
+    const models = modelsOf(prov, task);
     return (
       <Select value={value ?? ""} onChange={(e) => onChange(e.target.value)} aria-label={label} disabled={!prov}>
-        <option value="">{models.length ? "Escolha o modelo" : "Teste a conexão para listar"}</option>
+        <option value="">{models.length ? "Escolha o modelo" : task === "creative_image" ? "Nenhum modelo de imagem" : "Teste a conexão para listar"}</option>
         {value && !models.some((m) => m.id === value) && <option value={value}>{value}</option>}
         {models.map((m) => (
           <option key={m.id} value={m.id}>
@@ -102,7 +105,7 @@ export function RoutingTable({ initial, plans, providers, tasks }: { initial: Ro
                         ))}
                       </Select>
                     </td>
-                    <td className="py-2 pr-2">{modelSelect(r?.provider ?? "gemini", r?.model ?? "", (v) => patch(task, plan.code, { model: v }), `Modelo: ${label}`)}</td>
+                    <td className="py-2 pr-2">{modelSelect(task, r?.provider ?? "gemini", r?.model ?? "", (v) => patch(task, plan.code, { model: v }), `Modelo: ${label}`)}</td>
                     <td className="py-2 pr-2">
                       <Select
                         value={r?.fallback_provider ?? ""}
@@ -117,7 +120,7 @@ export function RoutingTable({ initial, plans, providers, tasks }: { initial: Ro
                         ))}
                       </Select>
                     </td>
-                    <td className="py-2">{modelSelect(r?.fallback_provider ?? null, r?.fallback_model ?? null, (v) => patch(task, plan.code, { fallback_model: v || null }), `Modelo da reserva: ${label}`)}</td>
+                    <td className="py-2">{modelSelect(task, r?.fallback_provider ?? null, r?.fallback_model ?? null, (v) => patch(task, plan.code, { fallback_model: v || null }), `Modelo da reserva: ${label}`)}</td>
                   </tr>
                 );
               }),

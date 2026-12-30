@@ -15,6 +15,7 @@ export const MODEL_STATUS: Record<NonNullable<AIProviderInfo["available_models"]
   no_quota: { label: "sem cota nesta chave", tone: "danger" },
   blocked: { label: "indisponível para a conta", tone: "danger" },
   error: { label: "erro", tone: "danger" },
+  untested: { label: "pago por imagem, não testado", tone: "info" },
 };
 
 export function ProviderCard({ p, licenseMode, onChanged }: { p: AIProviderInfo; licenseMode: string; onChanged: () => void }) {
