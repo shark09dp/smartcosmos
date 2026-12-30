@@ -99,7 +99,7 @@ async def test_provider(provider: ProviderName, request: Request, admin: SuperAd
         client = ai_router.build_provider(provider, crypto.decrypt(row.api_key_encrypted))
         models = await client.list_models()
         known = {m["id"]: m for m in (row.available_models or [])}
-        row.available_models = [{**{k: v for k, v in known.get(m.id, {}).items() if k in ("status", "checked_at")}, "id": m.id, "label": m.label} for m in models]
+        row.available_models = [{**{k: v for k, v in known.get(m.id, {}).items() if k in ("status", "checked_at")}, "id": m.id, "label": m.label, "kind": m.kind} for m in models]
         row.last_test_ok, row.last_test_message = True, f"Conexão ok: {len(models)} modelos disponíveis."
     except (AIProviderError, crypto.CryptoNotConfigured) as exc:
         row.last_test_ok, row.last_test_message = False, str(exc)[:300]
@@ -115,15 +115,15 @@ async def _probe(db, provider: str) -> tuple[AIProvider, dict]:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cadastre a chave antes de testar.")
     try:
         client = ai_router.build_provider(provider, crypto.decrypt(row.api_key_encrypted))
-        found = {m.id: m.label for m in await client.list_models()}
+        found = {m.id: m for m in await client.list_models()}
     except (AIProviderError, crypto.CryptoNotConfigured) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    row.available_models = [{"id": k, "label": v} for k, v in found.items()]
+    row.available_models = [{"id": k, "label": m.label, "kind": m.kind} for k, m in found.items()]
     res = await recommend.probe(row, client)
     await ai_router.set_setting(db, f"ai_tier_{provider}", res["tier"])
     ok = sum(s == "ok" for s in res["models"].values())
     row.last_test_at = datetime.now(timezone.utc)
-    row.last_test_ok, row.last_test_message = True, f"Conexão ok: {len(found)} modelos de texto na lista, {ok} de {len(res['models'])} testados responderam."
+    row.last_test_ok, row.last_test_message = True, f"Conexão ok: {sum(m.kind == "text" for m in found.values())} modelos de texto na lista, {ok} de {len(res['models'])} testados responderam."
     return row, res
 
 

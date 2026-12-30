@@ -14,6 +14,8 @@ import { seconds } from "./labels";
 import { JobCard } from "./JobCard";
 import { PreflightPanel } from "./PreflightPanel";
 
+const MODE_BADGE: Partial<Record<StackMode, string>> = { lunar: "Lua (superfície)", mosaic: "Mosaico da Lua", planetary: "Vídeo ou planeta" };
+
 export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenProcess }: {
   sessionId: string; diagnosis: Diagnosis; jobs: Job[]; options: ProcessingOptions; refresh: () => void; onOpenProcess: (stackId: string) => void;
 }) {
@@ -28,7 +30,7 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
   const [others, setOthers] = useState<ProcessingSession[]>([]);
   const [extra, setExtra] = useState<string[]>([]);
   const [choice, setChoice] = useState<StackMode | "auto">("auto");
-  const [keepPct, setKeepPct] = useState(60);
+  const [keepPct, setKeepPct] = useState<number | null>(null); // null = padrão do método
   const [pre, setPre] = useState<Preflight | null>(null);
   const [preFailed, setPreFailed] = useState(false);
 
@@ -59,6 +61,7 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
 
   const mode = pre?.mode ?? diagnosis.summary.mode;
   const deep = mode === "deep_sky";
+  const defaultKeep = mode === "planetary" ? 30 : 60;
 
   const start = async () => {
     if (pre?.needs_confirmation) {
@@ -78,7 +81,7 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
         body: json({
           rejection: opts.rejection, sigma_low: opts.sigma, sigma_high: opts.sigma, use_darks: opts.use_darks, use_flats: opts.use_flats,
           use_bias: opts.use_bias, use_flat_darks: opts.use_flat_darks, cosmetic: opts.cosmetic, debayer: opts.debayer, drizzle: opts.drizzle,
-          pixfrac: opts.pixfrac, extra_session_ids: deep ? extra : [], mode, keep_pct: keepPct,
+          pixfrac: opts.pixfrac, extra_session_ids: deep ? extra : [], mode, keep_pct: mode === "lunar" || mode === "planetary" ? keepPct : null,
         }),
       });
       toast.success("Empilhamento na fila. Você pode sair desta tela: ele continua rodando.");
@@ -99,17 +102,20 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
             {accepted} light(s) aceito(s){limit && accepted > limit ? `: o seu plano empilha os ${limit} melhores` : ""}. O sistema confere as fotos e sugere o método antes de começar.
           </p>
         </div>
-        <PreflightPanel sessionId={sessionId} data={pre} failed={preFailed} onRetry={loadPre} onMode={setChoice} refresh={refresh} />
-        {mode === "lunar" && (
+        <PreflightPanel sessionId={sessionId} data={pre} failed={preFailed} onRetry={loadPre} onMode={(m) => {
+            setChoice(m);
+            setKeepPct(null);
+          }} refresh={refresh} />
+        {(mode === "lunar" || mode === "planetary") && (
           <Slider
-            label="Fotos mais nítidas que entram"
-            value={keepPct}
-            min={20}
+            label={mode === "planetary" ? "Quadros mais nítidos que entram" : "Fotos mais nítidas que entram"}
+            value={keepPct ?? defaultKeep}
+            min={mode === "planetary" ? 10 : 20}
             max={100}
             step={10}
             onChange={setKeepPct}
             format={(v) => `${v}%`}
-            hint="Menos fotos = mais nitidez; mais fotos = menos ruído. 60% é o padrão."
+            hint={`Menos = mais nitidez; mais = menos ruído. ${defaultKeep}% é o padrão.`}
           />
         )}
         {deep && (
@@ -188,7 +194,7 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
           <Banner tone="info">{diagnosis.summary.pending ? "Espere a análise de todos os arquivos terminar." : "São precisos pelo menos 2 lights aceitos."}</Banner>
         )}
         <Button icon={Layers} onClick={start} loading={busy} disabled={(pre ? !pre.can_start && extra.length === 0 : !diagnosis.ready_to_stack) || running}>
-          {running ? "Empilhamento em andamento" : mode === "single" ? "Usar a melhor foto" : mode === "lunar" ? "Empilhar a Lua" : "Empilhar"}
+          {running ? "Empilhamento em andamento" : mode === "single" ? "Usar a melhor foto" : mode === "lunar" ? "Empilhar a Lua" : mode === "mosaic" ? "Montar o mosaico" : mode === "planetary" ? "Empilhar os melhores quadros" : "Empilhar"}
         </Button>
       </Card>
 
@@ -206,9 +212,14 @@ export function StackTab({ sessionId, diagnosis, jobs, options, refresh, onOpenP
               <div className="grid gap-4 md:grid-cols-[2fr_1fr]">
                 <Photo src={fileUrl(j.urls.before)} alt="Resultado sem tratamento" fit="contain" className="max-h-96 w-full rounded-lg" />
                 <dl className="space-y-1 text-sm">
-                  {j.result.mode === "lunar" && <StatusBadge tone="accent">Lua (superfície)</StatusBadge>}
+                  {j.result.mode && MODE_BADGE[j.result.mode] && <StatusBadge tone="accent">{MODE_BADGE[j.result.mode]}</StatusBadge>}
                   {[
-                    ["Frames usados", `${j.result.used?.length ?? 0}${j.params.limited_from ? ` (de ${j.params.limited_from})` : ""}`],
+                    ...(j.result.planetary
+                      ? [["Quadros usados", `${j.result.planetary.frames_used.toLocaleString("pt-BR")} de ${j.result.planetary.frames_total.toLocaleString("pt-BR")}`]]
+                      : [["Frames usados", `${j.result.used?.length ?? 0}${j.params.limited_from ? ` (de ${j.params.limited_from})` : ""}`]]),
+                    ...(j.result.mosaic
+                      ? [["Partes encaixadas", j.result.mosaic.panels], ["Área vs. 1 foto", `${j.result.mosaic.area_gain.toLocaleString("pt-BR")}×`]]
+                      : []),
                     ["Fora do empilhamento", j.result.dropped?.length ?? 0],
                     ...(j.result.not_sharp?.length ? [["Menos nítidas (não entraram)", j.result.not_sharp.length]] : []),
                     ["Integração", seconds(j.result.integration_s)],

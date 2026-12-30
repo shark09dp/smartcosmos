@@ -7,6 +7,8 @@ from collections import defaultdict
 
 MODES = {
     "lunar": "Lua (superfície)",
+    "mosaic": "Mosaico da Lua",
+    "planetary": "Vídeo ou planeta",
     "deep_sky": "Céu profundo (estrelas)",
     "single": "Só a melhor foto",
 }
@@ -19,19 +21,34 @@ def has_disk(f: dict) -> bool:
     return ((f.get("metrics") or {}).get("disk") or {}).get("radius_frac", 0) >= LUNAR_RADIUS
 
 
+def video(f: dict) -> dict | None:
+    return (f.get("metrics") or {}).get("video")
+
+
+def _cut(f: dict) -> bool:
+    return ((f.get("metrics") or {}).get("disk") or {}).get("cut_pct", 0) > CUT_PCT
+
+
 def subject(lights: list[dict], target_kind: str | None) -> tuple[str, str]:
     """(método sugerido, motivo)."""
     ready = [f for f in lights if f.get("status") in ("ready", "archived")]
     disks = sum(has_disk(f) for f in ready)
     share = disks / len(ready) if ready else 0.0
+    if any(video(f) for f in ready):
+        return "planetary", "há vídeo na sessão: os quadros mais nítidos são escolhidos e somados"
     measured = any("disk" in (f.get("metrics") or {}) for f in ready)
+    cut, whole = sum(_cut(f) for f in ready if has_disk(f)), sum(not _cut(f) for f in ready if has_disk(f))
+    if cut >= 2 and whole == 0:
+        return "mosaic", f"a Lua está cortada em todas as {cut} fotos: juntas elas podem mostrar mais"
+    if target_kind == "moon" and measured and len(ready) >= 2 and not disks:
+        return "mosaic", "o alvo é a Lua e nenhuma foto mostra o disco inteiro: parecem closes de partes dela"
     if share >= 0.5:
         why = f"o disco da Lua aparece em {disks} de {len(ready)} fotos"
         return "lunar", why + (" e o alvo da sessão é a Lua" if target_kind == "moon" else "")
     if target_kind == "moon":
         return "lunar", "o alvo da sessão é a Lua" + ("" if not measured else f", mas o disco só foi achado em {disks} de {len(ready)} fotos")
     if target_kind == "planet":
-        return "single", "o alvo é um planeta: ainda não há empilhamento planetário, então a melhor foto rende mais"
+        return ("planetary", "o alvo é um planeta: o alinhamento é pelo disco dele") if len(ready) >= 2 else ("single", "o alvo é um planeta e só há uma foto")
     return "deep_sky", "não há disco da Lua nas fotos: o alinhamento é pelas estrelas"
 
 
@@ -76,6 +93,23 @@ def _exp(v) -> str:
     return f"1/{round(1 / v)} s" if v < 0.4 else f"{v:g} s".replace(".", ",")
 
 
+def _check_video(videos: list[dict], use: list[dict], target_kind: str | None, warn) -> None:
+    if not videos:
+        warn("no_video", "info", "Sem vídeo", "Dá para somar fotos, mas um vídeo curto (1 a 2 minutos, 1000 quadros ou mais) rende muito mais em planetas.")
+        return
+    v = [video(f) for f in videos]
+    if min(x.get("frames") or 0 for x in v) < 200:
+        warn("short_video", "warning", "Vídeo com poucos quadros", "Com menos de 200 quadros sobra pouco para escolher. Prefira 1000 ou mais.")
+    if any((x.get("found_pct") or 0) < 70 for x in v):
+        warn("lost", "warning", "O planeta some em parte do vídeo", "Os quadros sem o planeta são ignorados. Confira o acompanhamento e as nuvens.")
+    if any((x.get("clipped_pct") or 0) > 1 for x in v):
+        warn("clipped", "warning", "Vídeo estourado", "Há áreas brancas sem detalhe: use menos ganho ou exposição mais curta.")
+    if target_kind == "planet" and any((x.get("duration_s") or 0) > 180 for x in v):
+        warn("rotation", "warning", "Vídeo longo para um planeta", "Júpiter e Saturno giram rápido: acima de 3 minutos o detalhe começa a borrar. Prefira vídeos de 1 a 2 minutos.")
+    if any(not x.get("surface") and (x.get("diameter_px") or 99) < 40 for x in v):
+        warn("small", "info", "Planeta pequeno no quadro", "Menos de 40 pixels de diâmetro mostram pouco detalhe. Uma Barlow 2x ou 3x ajuda.")
+
+
 def check(frames: list[dict], accepted: list[dict], target_kind: str | None, mode: str = "auto") -> dict:
     """`accepted`: lights aceitos no diagnóstico. Devolve o método, os frames previstos e os avisos."""
     lights = [f for f in frames if f["frame_type"] == "light"]
@@ -89,7 +123,11 @@ def check(frames: list[dict], accepted: list[dict], target_kind: str | None, mod
     if chosen != suggested:
         warn("mode", "danger", f"Método diferente do sugerido ({MODES[suggested]})",
              f"Sugestão: {MODES[suggested]}, porque {reason}. Com o método errado o resultado costuma ficar pior que a foto sozinha.")
-    use, left = accepted, []
+    videos = [f for f in accepted if video(f)]
+    use, left = ([f for f in accepted if not video(f)], []) if chosen != "planetary" else (videos or accepted, [])
+    if videos and chosen != "planetary":
+        warn("video_ignored", "warning", f"{len(videos)} vídeo(s) fora deste método", "Vídeos só entram no método Vídeo ou planeta.")
+    accepted = [f for f in accepted if not video(f)] if chosen != "planetary" else accepted
     if chosen == "lunar":
         use, left = lunar_group(accepted)
         exps = sorted({(f.get("exif") or {}).get("exposure_s") or 0 for f in accepted})
@@ -108,6 +146,14 @@ def check(frames: list[dict], accepted: list[dict], target_kind: str | None, mod
             warn("jpg", "info", "Fotos em JPG", "Funciona, mas o RAW guarda mais tons e detalhe. Darks e flats não se aplicam a JPG e serão ignorados.")
         if 2 <= len(use) < 10:
             warn("few", "info", f"Poucas fotos da mesma exposição ({len(use)})", "Com 30 ou mais, o ruído cai bem mais e dá para recuperar mais nitidez.")
+    elif chosen == "mosaic":
+        # Aqui a Lua cortada é bem-vinda: entram todas as fotos que a pessoa não descartou.
+        use = [f for f in lights if f.get("status") == "ready" and f.get("user_decision") != "reject" and not video(f)]
+        if use and not any(_cut(f) or not has_disk(f) for f in use):
+            warn("mosaic_whole", "warning", "A Lua já está inteira nas fotos", "O mosaico serve para closes. Com a Lua inteira, o método Lua dá menos ruído.")
+        warn("mosaic", "info", "As fotos precisam se sobrepor", "Cada foto deve ter pelo menos 20% em comum com a vizinha. As que não encaixarem ficam de fora, e a área sem foto fica preta.")
+    elif chosen == "planetary":
+        _check_video(videos, use, target_kind, warn)
     elif chosen == "deep_sky":
         stars = [(f.get("metrics") or {}).get("stars") or 0 for f in accepted]
         if stars and sum(s < 15 for s in stars) > len(stars) / 2:
@@ -121,9 +167,9 @@ def check(frames: list[dict], accepted: list[dict], target_kind: str | None, mod
     ignored = bad_flats([f for f in frames if f["frame_type"] == "flat"])
     if ignored:
         warn("bad_flats", "warning", f"{len(ignored)} flat(s) sem informação", "Estão totalmente brancos ou pretos, então não corrigem vinheta nem poeira e serão ignorados. Refaça com o nível entre 30% e 60%.")
-    need = 1 if chosen == "single" else 2
+    need = 1 if chosen == "single" or (chosen == "planetary" and videos) else 2
     if len(use) < need:
-        warn("not_enough", "danger", "Fotos insuficientes", f"Este método precisa de pelo menos {need} foto(s) aceita(s) da mesma exposição.")
+        warn("not_enough", "danger", "Fotos insuficientes", f"Este método precisa de pelo menos {need} foto(s) aceita(s)" + (" da mesma exposição." if chosen == "lunar" else " (ou 1 vídeo)." if chosen == "planetary" else "."))
     order = {"danger": 0, "warning": 1, "info": 2}
     warnings.sort(key=lambda x: order[x["severity"]])
     return {

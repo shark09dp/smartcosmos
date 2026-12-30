@@ -18,6 +18,8 @@ from ..core.config import settings
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.user import User
 from ..services import jobs, storage
+from ..services.frames.formats import ext_of, family
+from ..services.imaging_options import required_preset
 from ..services.treatment_knowledge import TREATMENT_SYSTEM
 from .celery_app import celery_app
 
@@ -64,20 +66,30 @@ def analyze_frame(frame_id: str) -> str:
     from ..services.imaging import metrics, stretch
 
     try:
-        frame = imgio.read_frame(storage.abs_path(info["path"]))
-        meta = imgio.read_metadata(storage.abs_path(info["path"]), frame)
+        source = storage.abs_path(info["path"])
+        is_video = family(ext_of(source.name)) == "video"
+        if is_video:
+            from ..services.imaging import planetary
+
+            if info["frame_type"] != "light":
+                raise imgio.UnreadableFrame("Vídeo só serve como light (planeta ou Lua).")
+            frame, m, meta = planetary.measure_video(source)
+        else:
+            frame = imgio.read_frame(source)
+            meta = imgio.read_metadata(source, frame)
         frame_type = info["frame_type"]
         hint = str(meta.get("image_type") or "").lower()
         detected = next((t for word, t in TYPE_HINTS if word in hint), None)
         if detected and detected != frame_type:
             frame_type = detected  # o cabeçalho FITS (IMAGETYP) diz o tipo melhor que a escolha em lote
-        m = metrics.measure_light(frame) if frame_type == "light" else metrics.measure_calibration(frame)
-        if frame_type == "light":
+        if not is_video:
+            m = metrics.measure_light(frame) if frame_type == "light" else metrics.measure_calibration(frame)
+        if frame_type == "light" and not is_video:
             from ..services.imaging import lunar
 
             m["disk"] = lunar.measure_disk(frame)  # None = sem disco da Lua (céu profundo)
         stretch.save_previews(
-            stretch.display_rgb(frame),
+            _display(planetary.to_rgb_linear(frame), "planetary") if is_video else stretch.display_rgb(frame),
             storage.ensure_parent(storage.preview_rel(info["user_id"], info["session_id"], fid)),
             storage.ensure_parent(storage.thumb_rel(info["user_id"], info["session_id"], fid)),
         )
@@ -175,7 +187,7 @@ def run_stack(job_id: str) -> str:
         return {str(r.id): r for r in rows}
 
     def body():
-        from ..services.imaging import quality, stretch
+        from ..services.imaging import mosaic, quality, stretch
         from ..services.imaging import stack as st
 
         rows = _db(frames)
@@ -198,6 +210,12 @@ def run_stack(job_id: str) -> str:
         best = out.pop("best_frame", None)
         if fallback is not None:
             q = {"winner": "frame", "noise_gain": None, "detail_ratio": None, "snr_gain": None, "reasons": [fallback]}
+        elif mode == "mosaic":
+            q = mosaic.compare_mosaic(out["mosaic"])
+        elif mode == "planetary":
+            v = out["planetary"]
+            q = quality.compare(out["stack_stats"], out["frame_stats"], v["frames_used"], v["frames_used"] + v["frames_bad"])
+            out["noise_gain"] = q["noise_gain"]
         elif mode == "lunar":
             q = quality.compare(out["stack_stats"], out["frame_stats"], len(out["used"]), len(out["used"]) + len(out["dropped"]))
             out["noise_gain"] = q["noise_gain"]
@@ -228,7 +246,9 @@ def run_stack(job_id: str) -> str:
             hints = dict(p.get("hints") or {})
             if int(p.get("drizzle", 1)) > 1 and hints.get("scale_arcsec"):
                 hints["scale_arcsec"] = hints["scale_arcsec"] / int(p["drizzle"])
-            result["analysis"] = _analysis(img, hints, rel, mode)
+            if (out.get("planetary") or {}).get("upscale", 1) > 1 and hints.get("scale_arcsec"):
+                hints["scale_arcsec"] = hints["scale_arcsec"] / out["planetary"]["upscale"]
+            result["analysis"] = _analysis(img, hints, rel, required_preset(out) or "deep_sky")
         except Exception:  # a análise nunca derruba um empilhamento pronto
             log.exception("análise do empilhamento %s", job_id)
             result["analysis_error"] = "Não foi possível analisar a imagem; peça a análise de novo na aba Tratar."
@@ -243,9 +263,12 @@ def _display(img, mode: str):
 
     from ..services.imaging import lunar, stretch
 
-    if mode != "lunar":
+    if mode not in ("lunar", "planet", "mosaic", "planetary"):
         return stretch.auto_stretch(img, linked=img.shape[2] == 1)
     return lunar.to_srgb(np.clip(img * (0.7 / max(float(np.percentile(img, 99.7)), 1e-6)), 0, 1))
+
+
+_NO_STACK = {"dropped": [], "rejected_pct": 0.0, "masters": {}, "noise_gain": None, "drizzle": None, "nights": 1, "cosmetic_fixed": None, "white_balance": None}
 
 
 def _run_mode(mode: str, inp, p: dict, work, progress) -> tuple[dict, str, str | None]:
@@ -255,18 +278,33 @@ def _run_mode(mode: str, inp, p: dict, work, progress) -> tuple[dict, str, str |
 
     lunar_target = mode == "lunar" or (mode == "single" and p.get("suggested_mode") == "lunar")
     reason = "Você pediu só a melhor foto."
+    if mode == "planetary":
+        from ..services.imaging import planetary
+
+        return planetary.stack_planetary(inp.lights, progress, keep_pct=int(p.get("keep_pct") or planetary.KEEP_PCT)), "planetary", None
+    if mode == "mosaic":
+        from ..services.imaging import mosaic
+
+        try:
+            return mosaic.stack_mosaic(inp.lights, inp.calibration(0), work, progress, inp.debayer), "mosaic", None
+        except st.StackError as exc:
+            progress("Usando a melhor foto", 0.9)
+            try:
+                fid, img, info = lunar.best_single(inp.lights, inp.debayer)
+            except st.StackError:
+                raise exc from None
+            return {**_NO_STACK, "debayer": inp.debayer, "image": img, "used": [fid], "reference_id": fid, "lunar": info}, "lunar", f"Não deu para montar o mosaico ({str(exc).rstrip('.')})."
     if mode != "single":
         try:
             if mode == "lunar":
                 return lunar.stack_lunar(inp.lights, inp.calibration(0), work, progress, sigma=inp.sigma_high, rejection=inp.rejection,
-                                         keep_pct=int(p.get("keep_pct", 60)), debayer=inp.debayer), "lunar", None
+                                         keep_pct=int(p.get("keep_pct") or lunar.KEEP_PCT), debayer=inp.debayer), "lunar", None
             return st.stack(inp, work, progress), "deep_sky", None
         except st.StackError as exc:
             log.warning("empilhamento virou melhor foto: %s", exc)
             reason = f"Não deu para empilhar ({str(exc).rstrip('.')})."
     progress("Usando a melhor foto", 0.9)
-    base = {"dropped": [], "rejected_pct": 0.0, "masters": {}, "noise_gain": None, "drizzle": None, "nights": 1, "debayer": inp.debayer,
-            "cosmetic_fixed": None, "white_balance": None}
+    base = {**_NO_STACK, "debayer": inp.debayer}
     if lunar_target:
         fid, img, info = lunar.best_single(inp.lights, inp.debayer)
         return {**base, "image": img, "used": [fid], "reference_id": fid, "lunar": info}, "lunar", reason
@@ -286,8 +324,8 @@ def _analysis(img, hints: dict, rel: str, mode: str = "deep_sky") -> dict:
     from ..services.imaging import astrometry
 
     scale = hints.get("scale_arcsec")
-    if mode == "lunar":
-        return {**an.analyze_lunar(img, scale), "hints": hints}
+    if mode in ("lunar", "planet"):
+        return {**(an.analyze_lunar if mode == "lunar" else an.analyze_planet)(img, scale), "hints": hints}
     out = an.analyze(img, scale)
     out["hints"] = hints
     h, w = img.shape[:2]
@@ -334,7 +372,7 @@ def run_analysis(job_id: str) -> str:
         img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
         progress("Medindo e resolvendo a posição no céu", 0.3)
         rel = storage.job_rel(job.user_id, job.session_id, jid)
-        result = {"analysis": _analysis(img, job.params.get("hints") or {}, rel, source.result.get("mode") or "deep_sky")}
+        result = {"analysis": _analysis(img, job.params.get("hints") or {}, rel, required_preset(source.result) or "deep_sky")}
         _finish(jid, result, rel)
 
     return _guard(jid, body)
@@ -387,7 +425,8 @@ def run_process(job_id: str) -> str:
         context = _astrometry_context(job.params, img.shape[1])
         if context and context["factor"] != 1.0 and full_width != img.shape[1]:
             context["factor"] = img.shape[1] / full_width
-        final, report = _treat(img, job.params, source.result, chosen, progress, context, img.shape[1] / full_width)
+        params = {**job.params, "target_key": ((source.params or {}).get("hints") or {}).get("target_key")}
+        final, report = _treat(img, params, source.result, chosen, progress, context, img.shape[1] / full_width)
         report["source"] = chosen
         rel = storage.job_rel(job.user_id, job.session_id, jid)
         files = {}
@@ -411,13 +450,31 @@ def run_process(job_id: str) -> str:
 def _treat(img, params: dict, stack_result: dict, chosen: str, progress, context: dict, scale: float):
     """Trata e confere o resultado (quality.check_render). Se saiu com defeito, refaz com valores suaves; se ainda assim
     ficar com defeito, o relatório avisa e a tela recomenda a foto sem tratamento."""
+    import numpy as np
+
     from ..services.imaging import lunar, quality
     from ..services.imaging import process as pr
 
+    img = np.asarray(img, np.float32)
     is_lunar = params.get("preset") == "lunar"
-    before = _display(img, "lunar" if is_lunar else "deep_sky")
+    is_planet = params.get("preset") == "planet"
+    if is_planet:
+        from ..services.imaging import planetary
+
+        img, shifts = planetary.align_channels(img)
+        region = planetary.region(img, params.get("target_key"))
+        up = (stack_result.get("planetary") or {}).get("upscale", 1)
+    before = _display(img, params["preset"] if is_lunar or is_planet else "deep_sky")
 
     def once(values: dict):
+        if is_planet:
+            st = stack_result.get("stack_stats" if chosen == "stack" else "frame_stats") or {}
+            noise = float(st.get("noise") or 0.0) * float(img.mean(axis=2)[region["mask"]].mean())
+            out, rep = lunar.treat(img, pr.resolve_params("planet", values), progress, noise=noise * scale, scale=scale, region=region, psf=1.5 * up)
+            rep.update(method="planet", channel_shift_px=shifts)
+            check = quality.check_render(out, before)
+            check["issues"] = [i for i in check["issues"] if not i.startswith("fundo")]   # recorte cheio de planeta: a cor é dele
+            return out, rep, check
         if not is_lunar:
             out, rep = pr.run(img, values, progress, context)
             return out, rep, quality.check_render(out, before)

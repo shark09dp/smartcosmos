@@ -4,8 +4,9 @@ RAW_EXTS = ("cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "dng", "raf"
 FITS_EXTS = ("fits", "fit", "fts")
 TIFF_EXTS = ("tif", "tiff")
 IMAGE_EXTS = ("jpg", "jpeg", "png")
+VIDEO_EXTS = ("ser", "avi", "mp4", "mov")
 
-SUPPORTED_EXTS = (*RAW_EXTS, *FITS_EXTS, *TIFF_EXTS, *IMAGE_EXTS)
+SUPPORTED_EXTS = (*RAW_EXTS, *FITS_EXTS, *TIFF_EXTS, *IMAGE_EXTS, *VIDEO_EXTS)
 
 
 def family(ext: str) -> str | None:
@@ -18,6 +19,8 @@ def family(ext: str) -> str | None:
         return "tiff"
     if ext in IMAGE_EXTS:
         return "image"
+    if ext in VIDEO_EXTS:
+        return "video"
     return None
 
 

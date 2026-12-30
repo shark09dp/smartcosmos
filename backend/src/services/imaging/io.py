@@ -56,9 +56,14 @@ def _read_raw(path: Path) -> Frame:
     import rawpy
 
     try:
-        raw = rawpy.imread(str(path))
-    except Exception as exc:  # LibRaw levanta vários tipos
-        raise UnreadableFrame(f"RAW ilegível ou formato não suportado ({exc.__class__.__name__}).") from exc
+        return _decode_raw(rawpy.imread(str(path)))
+    except Exception as exc:  # LibRaw levanta vários tipos, ao abrir ou só ao decodificar (arquivo cortado)
+        raise UnreadableFrame(f"RAW ilegível, incompleto ou formato não suportado ({exc.__class__.__name__}). Copie de novo do cartão.") from exc
+
+
+def _decode_raw(raw) -> Frame:
+    import rawpy
+
     with raw:
         desc = raw.color_desc.decode("ascii", "ignore")
         pat = raw.raw_pattern
@@ -169,6 +174,8 @@ def read_frame(path: str | Path) -> Frame:
         frame = _read_tiff(path)
     elif fam == "image":
         frame = _read_image(path)
+    elif fam == "video":
+        raise UnreadableFrame("Vídeo só entra no método Vídeo ou planeta.")
     else:
         raise UnreadableFrame("Formato não suportado.")
     return frame

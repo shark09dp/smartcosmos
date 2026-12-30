@@ -3,12 +3,12 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 FrameType = Literal["light", "dark", "flat", "bias", "flat_dark"]
 Decision = Literal["accept", "reject"]
-Preset = Literal["natural", "nebula", "galaxy", "milky_way", "lunar"]
-StackMode = Literal["auto", "lunar", "deep_sky", "single"]
+Preset = Literal["natural", "nebula", "galaxy", "milky_way", "lunar", "planet"]
+StackMode = Literal["auto", "lunar", "mosaic", "planetary", "deep_sky", "single"]
 ExportFormat = Literal["jpg", "png", "tiff", "fits"]
 
 
@@ -70,7 +70,8 @@ class StackIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: StackMode = "auto"   # auto = o método sugerido pela conferência prévia (services/frames/preflight.py)
-    keep_pct: int = Field(default=60, ge=20, le=100)   # Lua: % das fotos mais nítidas que entram
+    # Lua e planetas: % das fotos (ou quadros) mais nítidas que entram. Vazio = 60 na Lua, 30 em vídeo.
+    keep_pct: int | None = Field(default=None, ge=5, le=100)
     rejection: bool = True
     sigma_low: float = Field(default=3.0, ge=1.0, le=6.0)
     sigma_high: float = Field(default=3.0, ge=1.0, le=6.0)
@@ -149,3 +150,44 @@ class JobOut(BaseModel):
     finished_at: datetime | None
     stage: str | None = None
     urls: dict[str, str] = {}
+
+
+class Region(BaseModel):
+    """Área marcada na foto, em fração da largura e da altura (0 a 1)."""
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=0, lt=1)
+    y: float = Field(ge=0, lt=1)
+    w: float = Field(gt=0.002, le=1)
+    h: float = Field(gt=0.002, le=1)
+
+    @model_validator(mode="after")
+    def _inside(self):
+        self.w, self.h = min(self.w, 1 - self.x), min(self.h, 1 - self.y)
+        return self
+
+
+class CreativeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["card", "cleanup"]
+    # card
+    format: Literal["square", "portrait", "story", "wide", "poster"] = "portrait"
+    style: Literal["deep_blue", "aurora", "sunset", "ink", "retro"] = "deep_blue"
+    background: Literal["template", "ai"] = "template"
+    title: str = Field(default="", max_length=60)
+    subtitle: str = Field(default="", max_length=140)
+    mood: str = Field(default="", max_length=200)
+    # cleanup
+    regions: list[Region] = Field(default_factory=list, max_length=12)
+    targets: list[Literal["wires", "poles", "lights", "trash", "people"]] = Field(default_factory=list, max_length=5)
+    image_size: Literal["1K", "2K"] = "1K"
+
+    @model_validator(mode="after")
+    def _complete(self):
+        if self.kind == "cleanup":
+            if not self.regions or not self.targets:
+                raise ValueError("Marque pelo menos uma área e diga o que remover.")
+            if sum(r.w * r.h for r in self.regions) > 0.35:
+                raise ValueError("As áreas marcadas passam de 35% da foto. Marque só o que precisa sair.")
+        return self

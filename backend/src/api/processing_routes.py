@@ -27,7 +27,7 @@ from ..services.astro.catalog import TARGETS_BY_KEY
 from ..services.frames import diagnosis as diag
 from ..services.frames import preflight
 from ..services.frames.formats import SUPPORTED_EXTS, ext_of, family
-from ..services.imaging_options import PRESET_LABELS, PRESETS, resolve_params
+from ..services.imaging_options import PRESET_LABELS, PRESETS, SURFACE_PRESETS, required_preset, resolve_params
 
 router = APIRouter(tags=["processing"])
 
@@ -59,6 +59,10 @@ async def _own_job(db, user, job_id: uuid.UUID) -> ProcessingJob:
     return j
 
 
+def _max_mb(ext: str) -> int:
+    return settings.MAX_VIDEO_MB if family(ext) == "video" else settings.MAX_UPLOAD_MB
+
+
 def _quota_error(exc: quota_service.QuotaExceeded) -> HTTPException:
     return HTTPException(status.HTTP_409_CONFLICT, str(exc))
 
@@ -78,6 +82,7 @@ async def processing_options(user: CurrentUser, db: DB):
         "formats": ["jpg", "png", "tiff", "fits"],
         "supported_exts": list(SUPPORTED_EXTS),
         "max_upload_mb": settings.MAX_UPLOAD_MB,
+        "max_video_mb": settings.MAX_VIDEO_MB,
         "max_lights_per_stack": plan.max_lights_per_stack,
         "max_export_px": plan.max_export_px,
         "noncommercial_allowed": nc,
@@ -165,16 +170,16 @@ async def upload_frame(
     name = Path(filename.replace("\\", "/")).name.strip()[:255]
     ext = ext_of(name)
     if not name or family(ext) is None:
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Formato não suportado ({ext or 'sem extensão'}). Envie RAW da câmera, FITS, TIFF ou JPG.")
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Formato não suportado ({ext or 'sem extensão'}). Envie RAW da câmera, FITS, TIFF, JPG ou vídeo (SER, AVI, MP4, MOV).")
     try:
         length = int(request.headers.get("content-length", ""))
     except ValueError:
         raise HTTPException(status.HTTP_411_LENGTH_REQUIRED, "Tamanho do arquivo não informado.")
-    max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
+    max_bytes = _max_mb(ext) * 1024 * 1024
     if length <= 0:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Arquivo vazio.")
     if length > max_bytes:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Arquivo maior que {settings.MAX_UPLOAD_MB} MB.")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Arquivo maior que {_max_mb(ext)} MB.")
 
     try:
         res = await quota_service.reserve(db, user, "storage_bytes", length, ttl_minutes=180)
@@ -278,9 +283,9 @@ async def start_upload(session_id: uuid.UUID, data: UploadIn, user: CurrentUser,
     name = Path(data.filename.replace("\\", "/")).name.strip()[:255]
     ext = ext_of(name)
     if not name or family(ext) is None:
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Formato não suportado ({ext or 'sem extensão'}). Envie RAW da câmera, FITS, TIFF ou JPG.")
-    if data.size > settings.MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Arquivo maior que {settings.MAX_UPLOAD_MB} MB.")
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Formato não suportado ({ext or 'sem extensão'}). Envie RAW da câmera, FITS, TIFF, JPG ou vídeo (SER, AVI, MP4, MOV).")
+    if data.size > _max_mb(ext) * 1024 * 1024:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Arquivo maior que {_max_mb(ext)} MB.")
     try:
         res = await quota_service.reserve(db, user, "storage_bytes", data.size, ttl_minutes=UPLOAD_TTL_MINUTES)
     except quota_service.QuotaExceeded as exc:
@@ -534,8 +539,9 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
     mode = pre["mode"]
     if mode != "deep_sky" and data.extra_session_ids:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Juntar noites só funciona no método de céu profundo.")
-    if mode == "lunar" or (mode == "single" and pre["suggested"] == "lunar"):
-        lights = [f for f in lights if str(f.id) in set(pre["use_ids"])]
+    if mode != "deep_sky" or any(family(f.ext) == "video" for f in lights):
+        pool = frames if mode == "mosaic" else lights   # o mosaico aproveita as fotos com a Lua cortada
+        lights = [f for f in pool if str(f.id) in set(pre["use_ids"])]
 
     def calib_ids(frames: list[AstroFrame]) -> dict:
         bad = {str(f["id"]) for f in preflight.bad_flats([_frame_dict(f) for f in frames if f.frame_type == "flat"])}
@@ -555,8 +561,9 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
             raise HTTPException(status.HTTP_409_CONFLICT, f"A sessão \"{other.title}\" não tem lights aceitos.")
         scored += [(o_judged[str(f.id)]["score"] or 0, f) for f in o_lights]
         groups.append({"session_id": str(other.id), "title": other.title, "light_ids": [str(f.id) for f in o_lights], **calib_ids(o_frames)})
-    if len(scored) < (1 if mode == "single" else 2):
-        raise HTTPException(status.HTTP_409_CONFLICT, "São precisos pelo menos 2 lights aceitos para empilhar." if mode != "single" else "Nenhum light aceito nesta sessão.")
+    one_is_enough = mode == "single" or (mode == "planetary" and any(family(f.ext) == "video" for f in lights))
+    if len(scored) < (1 if one_is_enough else 2):
+        raise HTTPException(status.HTTP_409_CONFLICT, "São precisos pelo menos 2 lights aceitos para empilhar." if not one_is_enough else "Nenhum light aceito nesta sessão.")
     scored.sort(key=lambda t: -t[0])  # o melhor vira a referência
     all_lights = [f for _, f in scored]
     plan = await db.get(Plan, user.plan_id)
@@ -583,7 +590,7 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
     reservations = {}
     try:
         reservations["full_stacks"] = str((await quota_service.reserve(db, user, "full_stacks", 1, ttl_minutes=360)).id)
-        reservations["storage_bytes"] = str((await quota_service.reserve(db, user, "storage_bytes", _estimate_stack_bytes(lights, data.drizzle), ttl_minutes=360)).id)
+        reservations["storage_bytes"] = str((await quota_service.reserve(db, user, "storage_bytes", _estimate_stack_bytes(lights, 2 if mode in ("mosaic", "planetary") else data.drizzle), ttl_minutes=360)).id)
     except quota_service.QuotaExceeded as exc:
         await db.rollback()
         raise _quota_error(exc)
@@ -600,7 +607,9 @@ async def _trim_previews(db, user, source_id: uuid.UUID) -> None:
         ProcessingJob.source_job_id == source_id, ProcessingJob.kind == "process_preview", ProcessingJob.status.in_(["done", "failed", "cancelled"]),
     ).order_by(ProcessingJob.created_at.desc()))).scalars().all()
     for j in rows[KEEP_PREVIEWS - 1:]:
-        await _delete_job(db, user, j)
+        # Prévia que virou peça criativa fica: apagá-la levaria a peça junto.
+        if not await db.scalar(select(ProcessingJob.id).where(ProcessingJob.source_job_id == j.id, ProcessingJob.kind == "creative").limit(1)):
+            await _delete_job(db, user, j)
 
 
 @router.post("/jobs/{job_id}/process", response_model=JobOut, status_code=status.HTTP_201_CREATED)
@@ -609,9 +618,11 @@ async def create_process(job_id: uuid.UUID, data: ProcessIn, user: CurrentUser, 
     if src.kind != "stack" or src.status != "done":
         raise HTTPException(status.HTTP_409_CONFLICT, "O tratamento parte de um empilhamento concluído.")
     s = await db.get(ImagingSession, src.session_id)
-    lunar_stack = (src.result or {}).get("mode") == "lunar"
-    if lunar_stack != (data.preset == "lunar") and (lunar_stack or (src.result or {}).get("mode")):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Este resultado é da Lua: use o preset Lua." if lunar_stack else "O preset Lua só serve para resultados do método lunar.")
+    needed = required_preset(src.result)
+    if needed and data.preset != needed:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Este resultado pede o preset {PRESET_LABELS[needed]}.")
+    if not needed and data.preset in SURFACE_PRESETS and (data.preset == "planet" or (src.result or {}).get("mode")):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"O preset {PRESET_LABELS[data.preset]} não serve para este resultado.")
     params = {"preset": data.preset, "source": data.source, "params": resolve_params(data.preset, data.overrides.model_dump(exclude_none=True))}
     analysis, _ = await _latest_analysis(db, src)
     astro_file = ((analysis or {}).get("astrometry") or {}).get("file")

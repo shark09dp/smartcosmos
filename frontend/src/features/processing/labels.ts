@@ -37,10 +37,17 @@ export const JOB_KIND: Record<JobKind, string> = {
   analysis: "Análise da imagem",
   treatment_ai: "Explicação do tratamento",
   night_copilot: "Copiloto da noite",
+  photo_review: "Avaliação visual da IA",
+  creative: "Peça criativa",
 };
+
+/** Vídeos de planeta ou Lua (o resto dos formatos é foto). */
+export const VIDEO_EXTS = ["ser", "avi", "mp4", "mov"];
 
 /** Ajustes que o tratamento da Lua usa, com o nome que faz sentido nela. */
 export const LUNAR_LABEL = { deconvolution: "Nitidez das crateras", stretch: "Brilho", saturation: "Cor mineral do solo" } as const;
+
+export const PLANET_LABEL = { deconvolution: "Nitidez dos detalhes", stretch: "Brilho", saturation: "Cor do planeta" } as const;
 
 export const PROBLEM_TONE: Record<string, Tone> = { danger: "danger", warning: "warning", info: "info", success: "success" };
 

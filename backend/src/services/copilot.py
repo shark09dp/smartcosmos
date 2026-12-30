@@ -44,8 +44,11 @@ def build_facts(session: dict, diagnosis: dict, stack: dict | None, process_repo
             "calibracao_usada": list((stack.get("masters") or {}).keys()),
             "pixels_rejeitados_pct": stack.get("rejected_pct"),
             "ganho_de_ruido_vs_um_frame": stack.get("noise_gain"),
-            "metodo": {"lunar": "Lua (alinhamento pela superfície)", "deep_sky": "céu profundo (alinhamento pelas estrelas)"}.get(stack.get("mode") or "deep_sky"),
+            "metodo": {"lunar": "Lua (alinhamento pela superfície)", "deep_sky": "céu profundo (alinhamento pelas estrelas)",
+                       "mosaic": "mosaico da Lua (fotos de partes encaixadas)", "planetary": "vídeo (quadros mais nítidos somados)"}.get(stack.get("mode") or "deep_sky"),
             "comparacao_com_a_melhor_foto": stack.get("quality"),
+            "video": stack.get("planetary"),
+            "mosaico": stack.get("mosaic"),
             "tamanho_px": [stack.get("width"), stack.get("height")],
         }
     if process_report:

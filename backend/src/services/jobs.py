@@ -25,6 +25,8 @@ TASKS = {
     "treatment_ai": ("src.workers.processing_tasks.run_copilot", "ai"),
     "analysis": ("src.workers.processing_tasks.run_analysis", "light"),
     "night_copilot": ("src.workers.processing_tasks.run_copilot", "ai"),
+    "photo_review": ("src.workers.visual_tasks.run_photo_review", "ai"),
+    "creative": ("src.workers.visual_tasks.run_creative", "ai"),
 }
 PROGRESS_TTL_S = 24 * 3600
 

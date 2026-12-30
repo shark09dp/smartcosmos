@@ -36,7 +36,15 @@ const blocks: HelpBlock[] = [
       { title: "Gerar versão final", text: "Escolha os formatos: **JPG** para compartilhar, **TIFF 16 bits** para continuar editando em outro programa, **FITS** para dados científicos." },
     ],
   },
-  { type: "callout", kind: "info", title: "O que vai para a internet", text: "Para o plate solving, só as coordenadas do centro da foto vão ao catálogo VizieR (Gaia). A foto, o seu local e os nomes de arquivo nunca saem do servidor." },
+  { type: "callout", kind: "tip", title: "Planetas", text: "O preset **Planeta** realinha as cores separadas pela atmosfera, usa a cor típica do planeta e realça os detalhes com cuidado." },
+  {
+    type: "steps",
+    items: [
+      { title: "Avaliar com IA (opcional)", text: "Abaixo da prévia, a IA **olha a foto**, dá uma nota, aponta defeitos e sugere ajustes. É a opinião dela: pode errar." },
+      { title: "Aplicar os ajustes", text: "Nada muda sozinho. **Aplicar e gerar nova prévia** usa os valores sugeridos, limitados a passos pequenos. Quem trata a foto é sempre o SmartCosmos." },
+    ],
+  },
+  { type: "callout", kind: "info", title: "O que vai para a internet", text: "No plate solving, só as coordenadas do centro da foto vão ao catálogo VizieR (Gaia). Em **Avaliar com IA**, uma cópia reduzida da foto e o nome do alvo vão ao provedor de IA. O seu local, os dados da câmera e os nomes de arquivo nunca saem do servidor." },
   { type: "callout", kind: "warning", title: "Uso pessoal", text: "As opções **IA do GraXpert** e **BM3D** são de uso não comercial e só aparecem no modo pessoal. Sem os modelos na pasta models/graxpert do servidor, o sistema usa o método automático e avisa. A IA só com processador é lenta: numa foto inteira, o denoise por IA pode levar muitos minutos." },
 ];
 

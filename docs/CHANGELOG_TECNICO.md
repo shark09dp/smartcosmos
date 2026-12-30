@@ -1,5 +1,20 @@
 # Changelog técnico
 
+## [2026-12-30] Vídeo planetário, mosaico da Lua, avaliação visual e modo criativo
+
+**Objetivo:** melhorar a qualidade real (vídeo, mosaico, RAW), deixar a IA olhar o resultado e criar peças para compartilhar sem alterar o tratamento.
+
+**Arquivos:**
+- `services/imaging/video.py` e `planetary.py`: leitura de SER/AVI/MP4/MOV, seleção dos quadros mais nítidos, alinhamento, canais realinhados e preset `planet`.
+- `services/imaging/mosaic.py`: encaixe das partes da Lua (SIFT, ajuste conjunto, brilho igualado) e comparação de área com a melhor foto.
+- `services/photo_review.py`, `services/creative.py`, `workers/visual_tasks.py`, `api/visual_routes.py`: avaliação visual e modo criativo (fila `ai`).
+- `services/ai/`: imagens na entrada, resposta em JSON com esquema, geração de imagem com preço por imagem e teto; tarefas `photo_review` e `creative_image`.
+- Telas: `ReviewPanel.tsx`, `CreativeTab.tsx`, `RegionPicker.tsx`, `StackTab`, `ProcessTab`, `FramesTab`, `UploadPanel`, `RoutingTable`. Guia novo `modo-criativo`.
+
+**Regras:** sem dependência nova e sem mudança de schema. Decisão D-012 (foto enviada à IA). Vídeo de até `MAX_VIDEO_MB` (4000).
+
+**Como validar:** `pytest tests/test_planetary.py tests/test_visual.py tests/test_lunar.py`. Na tela: Tratar › Avaliar com IA; aba Criativo › Criar peça.
+
 ## [2026-12-30] Processamento lunar, conferência prévia e Gemini configurado
 
 **Objetivo:** o resultado nunca ser pior que a foto sozinha. A Lua era alinhada por estrelas e tratada como nebulosa; agora tem método próprio, e o sistema sugere o método e avisa antes de iniciar.

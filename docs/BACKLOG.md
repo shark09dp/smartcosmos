@@ -102,9 +102,11 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 ### BL-014 — Lua, planetas e edição por IA (2026-12-30)
 - [x] Empilhamento e tratamento próprios da Lua, conferência prévia e comparação com a melhor foto. (2026-12-30)
 - [ ] Validar o método da Lua com RAW, fases crescentes e outros telescópios.
-- [ ] Empilhamento planetário a partir de vídeo (AVI/SER), com fotos reais para validar.
-- [ ] Mosaico da Lua (hoje as fotos cortadas ficam de fora).
-- [ ] Edição por modelos de imagem (Nano Banana): exige chave paga, teto mensal, consentimento para enviar a foto (revisar D-006) e resultado separado e marcado como gerado por IA.
+- [x] Empilhamento planetário a partir de vídeo (SER, AVI, MP4, MOV). (2026-12-30)
+- [ ] Validar o planetário com vídeos reais (até agora só vídeo sintético).
+- [x] Mosaico da Lua. (2026-12-30)
+- [x] IA que avalia a foto e modo criativo separado e marcado (D-012). (2026-12-30)
+- [ ] Testar o fundo por IA e a limpeza da paisagem com chave paga (na gratuita os modelos de imagem não têm cota).
 
 ## Ideias pós-MVP
 - Migração de armazenamento para S3/R2.

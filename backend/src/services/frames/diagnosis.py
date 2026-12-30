@@ -130,6 +130,26 @@ def judge_lunar(lights: list[dict]) -> tuple[dict[str, dict], dict]:
                  "sharpness": _med([v for g in groups.values() for v in g])}
 
 
+def judge_planetary(lights: list[dict]) -> tuple[dict[str, dict], dict]:
+    """Vídeos e fotos de planeta: poucas estrelas é o normal. Vídeo sem o planeta sai; o resto a seleção de quadros resolve."""
+    out: dict[str, dict] = {}
+    for f in lights:
+        if f.get("status") not in ("ready", "archived") or not f.get("metrics"):
+            continue
+        v, flags, score = preflight.video(f), [], 100.0
+        if v:
+            found = v.get("found_pct") or 0
+            score = float(found)
+            if found < 10:
+                flags.append(_flag("no_planet", "danger", "O planeta não foi encontrado neste vídeo"))
+            elif found < 70:
+                flags.append(_flag("lost", "warning", f"O planeta aparece em {found}% dos quadros"))
+            if (v.get("clipped_pct") or 0) > 1:
+                flags.append(_flag("saturated", "warning", f"{v['clipped_pct']:.1f}% do planeta estourado"))
+        out[str(f["id"])] = {"score": round(score), "flags": flags, "suggested": "reject" if any(x["severity"] == "danger" for x in flags) else "accept"}
+    return out, {"hfr_px": None, "stars": None, "background": None, "eccentricity": None, "fwhm_px": None}
+
+
 def final_decision(frame: dict, judged: dict | None) -> str | None:
     """"accept" | "reject" | None (ainda sem medida)."""
     if frame.get("user_decision") in ("accept", "reject"):
@@ -144,7 +164,12 @@ def diagnose(frames: list[dict], plan: dict | None = None, target_kind: str | No
     lights = by_type["light"]
     mode, mode_reason = preflight.subject(lights, target_kind or (plan.get("target") or {}).get("kind"))
     lunar = mode == "lunar"
-    judged, medians = judge_lunar(lights) if lunar else judge_lights(lights)
+    surface = mode in ("lunar", "mosaic", "planetary")   # sem estrelas para medir e sem ruído térmico
+    judged, medians = judge_planetary(lights) if mode == "planetary" else judge_lunar(lights) if surface else judge_lights(lights)
+    if mode == "mosaic":  # partes da Lua: cortada é o esperado
+        for j in judged.values():
+            j["flags"] = [fl for fl in j["flags"] if fl["code"] not in ("cut", "no_moon")]
+            j["suggested"], j["score"] = "accept", max(j["score"], 50)
     if mode == "single":  # planeta: poucas estrelas é o normal, não um defeito
         for j in judged.values():
             j["flags"] = [fl for fl in j["flags"] if fl["code"] not in ("no_stars", "cloud", "trail", "blur")]
@@ -193,6 +218,8 @@ def diagnose(frames: list[dict], plan: dict | None = None, target_kind: str | No
                 f"Sugestão automática: {reasons or 'decisão sua'}. Você pode mudar a decisão de cada frame.")
         if lunar:
             add("lunar", "info", "Sessão da Lua", f"Método sugerido: Lua (superfície), porque {mode_reason}. As fotos são avaliadas pelo disco inteiro e pela nitidez das crateras.")
+        elif surface:
+            add(mode, "info", preflight.MODES[mode], f"Método sugerido porque {mode_reason}.")
         if medians["hfr_px"] and medians["hfr_px"] > BAD_FOCUS_HFR:
             add("focus", "warning", f"Foco ou seeing ruim na sessão inteira (HFR mediano {medians['hfr_px']:.1f} px)",
                 "Na próxima noite, foque com zoom no Live View numa estrela brilhante, de preferência com a máscara de Bahtinov, e confira de novo depois de 1 hora (a temperatura mexe no foco).")
@@ -210,13 +237,13 @@ def diagnose(frames: list[dict], plan: dict | None = None, target_kind: str | No
         if npf and not (plan.get("rig") or {}).get("tracking") and exp_lights and max(exp_lights) > npf * 1.25:
             add("over_npf", "warning", f"Exposição acima do limite do tripé fixo ({max(exp_lights):g} s contra {npf:.0f} s do NPF)",
                 "Acima desse tempo a rotação da Terra vira rastro nas estrelas com este kit.")
-        if len(accepted) < 10:
+        if len(accepted) < 10 and mode not in ("planetary", "mosaic"):
             add("few_lights", "info", f"Poucos lights para empilhar ({len(accepted)})",
                 "Com 20 ou mais, o ruído cai bem mais. O ganho de sinal/ruído cresce com a raiz do número de fotos.")
 
     # Calibração
     darks, flats, bias = by_type["dark"], by_type["flat"], by_type["bias"]
-    if lunar and not darks:
+    if surface and not darks:
         pass  # exposição de milésimos de segundo: o ruído térmico não aparece
     elif lights and not darks:
         add("no_darks", "warning", "Sem darks", "Sem darks, o ruído térmico e os pixels quentes ficam na imagem. Faça 15 a 20 com a tampa, mesma exposição, ISO e temperatura dos lights.")
@@ -231,7 +258,9 @@ def diagnose(frames: list[dict], plan: dict | None = None, target_kind: str | No
         dark_lvl = _med([(f.get("metrics") or {}).get("median") for f in darks])
         if dark_lvl is not None and medians["background"] and dark_lvl > medians["background"] * 0.8:
             add("dark_leak", "warning", "Darks claros demais", "O nível dos darks está perto do fundo dos lights: entrou luz (tampa mal encaixada, visor aberto).")
-    if lights and not flats:
+    if mode == "planetary" and not flats:
+        pass
+    elif lights and not flats:
         add("no_flats", "warning", "Sem flats", "Sem flats, a vinheta (cantos escuros) e as manchas de poeira ficam visíveis e atrapalham o tratamento. Faça 20 a 30 com uma tela branca uniforme, sem mexer no foco.")
     elif flats:
         lvl = _med([(f.get("metrics") or {}).get("median") for f in flats])

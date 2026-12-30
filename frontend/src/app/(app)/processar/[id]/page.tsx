@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * Uma sessão no processamento: Frames (envio e decisão), Diagnóstico, Empilhar, Tratar e Copiloto.
+ * Uma sessão no processamento: Frames (envio e decisão), Diagnóstico, Empilhar, Tratar, Criativo e Copiloto.
  * Atualiza sozinha (a cada 3 s) enquanto há arquivo em análise ou processamento na fila.
  */
 import { use, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { ButtonLink, ErrorState, PageHeader, SkeletonCard, Tabs } from "@/src/components/ui";
 import { CopilotTab } from "@/src/features/processing/CopilotTab";
+import { CreativeTab } from "@/src/features/processing/CreativeTab";
 import { DiagnosisTab } from "@/src/features/processing/DiagnosisTab";
 import { FramesTab } from "@/src/features/processing/FramesTab";
 import { ProcessTab } from "@/src/features/processing/ProcessTab";
@@ -20,9 +21,9 @@ import { api } from "@/src/services/http";
 import type { Diagnosis, Frame, ImagingSession, Job, ProcessingOptions } from "@/src/services/types";
 import { formatNightDate } from "@/src/utils/format";
 
-const TABS = ["frames", "diagnostico", "empilhar", "tratar", "copiloto"] as const;
+const TABS = ["frames", "diagnostico", "empilhar", "tratar", "criativo", "copiloto"] as const;
 type Tab = (typeof TABS)[number];
-const LABELS: Record<Tab, string> = { frames: "Frames", diagnostico: "Diagnóstico", empilhar: "Empilhar", tratar: "Tratar", copiloto: "Copiloto IA" };
+const LABELS: Record<Tab, string> = { frames: "Frames", diagnostico: "Diagnóstico", empilhar: "Empilhar", tratar: "Tratar", criativo: "Criativo", copiloto: "Copiloto IA" };
 
 export default function ProcessarSessaoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -82,6 +83,7 @@ export default function ProcessarSessaoPage({ params }: { params: Promise<{ id: 
         />
       )}
       {tab === "tratar" && <ProcessTab jobs={jobs} options={options} stackId={stackId} setStackId={setStackId} refresh={refresh} />}
+      {tab === "criativo" && <CreativeTab jobs={jobs} refresh={refresh} />}
       {tab === "copiloto" && <CopilotTab sessionId={s.id} jobs={jobs} hasFrames={frames.length > 0} refresh={refresh} />}
     </>
   );

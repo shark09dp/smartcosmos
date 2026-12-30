@@ -153,8 +153,8 @@ def test_conferencia_sugere_lua_separa_exposicoes_e_ignora_flat_branco():
 def test_conferencia_planeta_e_ceu_profundo():
     far = [_light(i, disk=False) for i in range(5)]
     d = diag.diagnose(far, {}, "planet")
-    assert d["summary"]["mode"] == "single" and d["summary"]["lights_accepted"] == 5
-    assert preflight.check(far, far, "planet")["mode"] == "single"
+    assert d["summary"]["mode"] == "planetary" and d["summary"]["lights_accepted"] == 5
+    assert preflight.check(far, far, "planet")["mode"] == "planetary" and preflight.check(far[:1], far[:1], "planet")["mode"] == "single"
     assert preflight.check(far, far, "nebula")["mode"] == "deep_sky"
     old = [{**f, "metrics": {"stars": 1800}} for f in far]   # medidas de antes do método lunar
     assert "reanalyze" in {w["code"] for w in preflight.check(old, old, "moon")["warnings"]}

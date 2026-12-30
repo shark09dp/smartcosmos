@@ -1,6 +1,6 @@
 "use client";
 
-/** Conferência antes de processar: o método sugerido (Lua, céu profundo ou melhor foto), a troca e os avisos. */
+/** Conferência antes de processar: o método sugerido (Lua, mosaico, vídeo ou planeta, céu profundo ou melhor foto), a troca e os avisos. */
 import { useState } from "react";
 import { Ruler, ScanSearch } from "lucide-react";
 import { Banner, Button, Skeleton, StatusBadge, cn, useToast } from "@/src/components/ui";
@@ -62,7 +62,7 @@ export function PreflightPanel({ sessionId, data, failed, onRetry, onMode, refre
         ))}
       </div>
       <p className="text-sm text-ink">
-        {data.mode === "single" ? `O sistema escolhe a melhor entre ${data.use_ids.length} foto(s).` : `Candidatas ao empilhamento: ${data.use_ids.length} foto(s).`}
+        {data.mode === "single" ? `O sistema escolhe a melhor entre ${data.use_ids.length} foto(s).` : `Candidatos: ${data.use_ids.length} arquivo(s).`}
       </p>
       {data.warnings.length > 0 && (
         <ul className="space-y-2">

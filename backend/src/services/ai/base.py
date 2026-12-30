@@ -22,6 +22,7 @@ class AIProviderError(RuntimeError):
 class ModelInfo:
     id: str
     label: str
+    kind: str = "text"   # text | image (gera imagens)
 
 
 @dataclass
@@ -33,6 +34,17 @@ class GenerationResult:
     raw_meta: dict = field(default_factory=dict)
 
 
+@dataclass
+class ImageResult:
+    data: bytes
+    model: str
+    tokens_in: int = 0
+
+
+def mime_of(data: bytes) -> str:
+    return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+
+
 class LLMProvider(Protocol):
     name: str
 
@@ -40,5 +52,10 @@ class LLMProvider(Protocol):
         """Modelos de texto disponíveis para a chave. Também serve de teste de conexão (não gasta tokens)."""
         ...
 
-    async def generate(self, *, model: str, system: str, prompt: str, max_output_tokens: int, temperature: float) -> GenerationResult:
+    async def generate(self, *, model: str, system: str, prompt: str, max_output_tokens: int, temperature: float,
+                       images: list[bytes] | None = None, schema: dict | None = None) -> GenerationResult:
+        """`images`: JPEG ou PNG para o modelo ver; `schema`: JSON Schema da resposta."""
+        ...
+
+    async def generate_image(self, *, model: str, prompt: str, images: list[bytes], aspect_ratio: str | None, image_size: str) -> ImageResult:
         ...

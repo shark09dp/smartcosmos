@@ -110,7 +110,7 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
 
   return (
     <div className="space-y-4">
-      <UploadPanel sessionId={sessionId} exts={options.supported_exts} maxMb={options.max_upload_mb} onUploaded={refresh} />
+      <UploadPanel sessionId={sessionId} exts={options.supported_exts} maxMb={options.max_upload_mb} maxVideoMb={options.max_video_mb} onUploaded={refresh} />
       <RetentionNotice frames={frames} />
 
       {frames.length === 0 ? (
@@ -192,7 +192,9 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
                     </div>
                     {f.status === "ready" && f.frame_type === "light" && (
                       <p className="text-xs text-ink-muted">
-                        {f.metrics.disk
+                        {f.metrics.video
+                          ? `Vídeo · ${f.metrics.video.frames.toLocaleString("pt-BR")} quadros · planeta em ${f.metrics.video.found_pct}%`
+                          : f.metrics.disk
                           ? `Lua · nitidez ${num(f.metrics.disk.sharpness * 1000)} · ${f.metrics.disk.cut_pct > 1.5 ? "cortada" : "inteira"} · ${exposure(f.exif.exposure_s)}`
                           : `HFR ${num(f.metrics.hfr_px)} px · ${f.metrics.stars ?? 0} estrelas · exc. ${num(f.metrics.eccentricity, 2)}`}
                       </p>
@@ -247,7 +249,16 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
                 ["Tamanho", open.exif.width ? `${open.exif.width} × ${open.exif.height}` : "—"],
                 ["Arquivo", formatBytes(open.size_bytes)],
                 ["Data da foto", open.captured_at ? formatDateTime(open.captured_at) : "—"],
-                ...(open.frame_type === "light" && open.metrics.disk
+                ...(open.frame_type === "light" && open.metrics.video
+                  ? [
+                      ["Quadros", open.metrics.video.frames.toLocaleString("pt-BR")],
+                      ["Duração", seconds(open.metrics.video.duration_s)],
+                      ["Planeta aparece em", `${open.metrics.video.found_pct}% dos quadros`],
+                      ["Diâmetro", open.metrics.video.surface ? "maior que o quadro" : `${num(open.metrics.video.diameter_px, 0)} px`],
+                      ["Estourado", `${num(open.metrics.video.clipped_pct, 2)}%`],
+                      ["Nota na sessão", open.score ?? "—"],
+                    ]
+                  : open.frame_type === "light" && open.metrics.disk
                   ? [
                       ["Raio da Lua", `${num(open.metrics.disk.radius_px, 0)} px`],
                       ["Fora da foto", `${num(open.metrics.disk.cut_pct)}%`],
