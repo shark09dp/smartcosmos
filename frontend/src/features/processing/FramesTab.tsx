@@ -5,14 +5,14 @@
  * lote. A sugestão vem do diagnóstico determinístico; a decisão da pessoa sempre vale mais.
  */
 import { useMemo, useState } from "react";
-import { Check, ImageIcon, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ImageIcon, RotateCcw, Ruler, Trash2, X } from "lucide-react";
 import {
   Banner, Button, Checkbox, EmptyState, Modal, Photo, Select, StatusBadge, Tabs, cn, useConfirm, useToast,
 } from "@/src/components/ui";
 import { ApiError, api, fileUrl, json } from "@/src/services/http";
 import type { Frame, FrameType, ProcessingOptions } from "@/src/services/types";
 import { formatBytes, formatDateTime } from "@/src/utils/format";
-import { FRAME_STATUS, FRAME_TYPES, FRAME_TYPE_LABEL, SEVERITY_TONE, seconds } from "./labels";
+import { FRAME_STATUS, FRAME_TYPES, FRAME_TYPE_LABEL, SEVERITY_TONE, exposure, seconds } from "./labels";
 import { UploadPanel } from "./UploadPanel";
 
 type Filter = "all" | FrameType;
@@ -78,7 +78,7 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
     }
   };
 
-  const bulk = async (action: "accept" | "reject" | "auto" | "delete" | "set_type", frameType?: FrameType) => {
+  const bulk = async (action: "accept" | "reject" | "auto" | "delete" | "set_type" | "reanalyze", frameType?: FrameType) => {
     const ids = Array.from(selected);
     if (!ids.length) return;
     if (action === "delete") {
@@ -145,6 +145,9 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
                 <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => bulk("auto")} loading={busy}>
                   Automático
                 </Button>
+                <Button size="sm" variant="secondary" icon={Ruler} onClick={() => bulk("reanalyze")} loading={busy}>
+                  Medir de novo
+                </Button>
                 <Select className="h-8 w-40" value="" onChange={(e) => e.target.value && bulk("set_type", e.target.value as FrameType)} aria-label="Mudar o tipo">
                   <option value="">Mudar tipo para…</option>
                   {FRAME_TYPES.map((t) => (
@@ -189,7 +192,9 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
                     </div>
                     {f.status === "ready" && f.frame_type === "light" && (
                       <p className="text-xs text-ink-muted">
-                        HFR {num(f.metrics.hfr_px)} px · {f.metrics.stars ?? 0} estrelas · exc. {num(f.metrics.eccentricity, 2)}
+                        {f.metrics.disk
+                          ? `Lua · nitidez ${num(f.metrics.disk.sharpness * 1000)} · ${f.metrics.disk.cut_pct > 1.5 ? "cortada" : "inteira"} · ${exposure(f.exif.exposure_s)}`
+                          : `HFR ${num(f.metrics.hfr_px)} px · ${f.metrics.stars ?? 0} estrelas · exc. ${num(f.metrics.eccentricity, 2)}`}
                       </p>
                     )}
                     {f.status === "ready" && f.frame_type !== "light" && (
@@ -242,7 +247,15 @@ export function FramesTab({ sessionId, frames, options, refresh }: { sessionId: 
                 ["Tamanho", open.exif.width ? `${open.exif.width} × ${open.exif.height}` : "—"],
                 ["Arquivo", formatBytes(open.size_bytes)],
                 ["Data da foto", open.captured_at ? formatDateTime(open.captured_at) : "—"],
-                ...(open.frame_type === "light"
+                ...(open.frame_type === "light" && open.metrics.disk
+                  ? [
+                      ["Raio da Lua", `${num(open.metrics.disk.radius_px, 0)} px`],
+                      ["Fora da foto", `${num(open.metrics.disk.cut_pct)}%`],
+                      ["Nitidez da superfície", num(open.metrics.disk.sharpness * 1000)],
+                      ["Lua estourada", `${num(open.metrics.disk.clipped_pct, 2)}%`],
+                      ["Nota na sessão", open.score ?? "—"],
+                    ]
+                  : open.frame_type === "light"
                   ? [
                       ["Estrelas", open.metrics.stars ?? "—"],
                       ["HFR (foco)", `${num(open.metrics.hfr_px)} px`],

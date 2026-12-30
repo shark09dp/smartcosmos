@@ -92,3 +92,10 @@ Decisões de arquitetura e de licenciamento já tomadas. Cada entrada diz o que 
 - **Faixa do eclipse:** cálculo nosso a partir das efemérides DE421 (Terra esférica); o mapa usa os continentes da Natural Earth (domínio público). Marcado como aproximado na tela.
 - **Copiloto da noite e Pergunte ao manual:** seguem a D-006. O Copiloto recebe só o plano (sem coordenadas nem nome do local). O manual recebe só a pergunta e o texto público dos guias.
 - **ReportLab** (BSD, com Pillow e charset-normalizer) entra no `requirements.txt` da API para a ficha de campo em PDF. Aprovado no pedido de 2026-12-18 ("implemente todas essas melhorias").
+
+## D-011 — Lua com método próprio e garantia de qualidade (2026-12-30)
+- **Três métodos:** Lua (alinha pela superfície), céu profundo (estrelas) e melhor foto (sem empilhar). O sistema sugere pelo alvo e pela imagem; a pessoa pode trocar. Planetas ficam em "melhor foto" até haver fotos reais para validar um método próprio.
+- **Nunca pior que a foto sozinha:** o empilhamento só é recomendado se reduzir o ruído de forma mensurável sem perder detalhe demais e se uma parte razoável das fotos alinhar. Senão, a base do tratamento é a melhor foto, com o motivo na tela.
+- **Exposições diferentes da Lua não se misturam**, e flats estourados são ignorados com aviso.
+- **O tratamento continua por algoritmo, sem IA que gera imagem:** ela pode inventar crateras e estrelas. Qualquer uso futuro de edição por IA será separado do resultado real e marcado (BL-014).
+- **Gemini gratuito:** relatório e tratamento com `gemini-helium`; tarefas simples com `gemini-3.5-flash-lite`. O teste de modelos envia só um texto mínimo.

@@ -99,6 +99,13 @@ Hoje o isolamento por `user_id` é feito no código, com teste. Antes de abrir p
 - [x] Análise da imagem empilhada, recomendação de tratamento e explicação pela IA. Novos passos: deconvolução, HDR, contraste local e SCNR. (2026-12-18)
 - [ ] Prévia do tratamento mais rápida para imagens muito grandes (cache do empilhamento reduzido).
 
+### BL-014 — Lua, planetas e edição por IA (2026-12-30)
+- [x] Empilhamento e tratamento próprios da Lua, conferência prévia e comparação com a melhor foto. (2026-12-30)
+- [ ] Validar o método da Lua com RAW, fases crescentes e outros telescópios.
+- [ ] Empilhamento planetário a partir de vídeo (AVI/SER), com fotos reais para validar.
+- [ ] Mosaico da Lua (hoje as fotos cortadas ficam de fora).
+- [ ] Edição por modelos de imagem (Nano Banana): exige chave paga, teto mensal, consentimento para enviar a foto (revisar D-006) e resultado separado e marcado como gerado por IA.
+
 ## Ideias pós-MVP
 - Migração de armazenamento para S3/R2.
 - Cobrança (Stripe).

@@ -11,6 +11,7 @@ from ..models.ai import AI_TASKS, AIProvider, AITaskRouting, AIUsageLog
 from ..models.plan import Plan
 from ..schemas.admin import AIGeneralIn, AIProviderOut, AIProviderUpdate, ProviderName, RoutingRow
 from ..services import audit
+from ..services.ai import recommend
 from ..services.ai import router as ai_router
 from ..services.ai.base import AIProviderError
 
@@ -33,7 +34,7 @@ async def _out(db, row: AIProvider) -> AIProviderOut:
         monthly_budget_usd=float(row.monthly_budget_usd) if row.monthly_budget_usd is not None else None,
         month_cost_usd=await ai_router.month_cost(db, row.provider), available_models=row.available_models or [],
         last_test_at=row.last_test_at, last_test_ok=row.last_test_ok, last_test_message=row.last_test_message,
-        blocker=ai_router.provider_blocker(row),
+        blocker=ai_router.provider_blocker(row), tier=await ai_router.get_setting(db, f"ai_tier_{row.provider}", None),
     )
 
 
@@ -66,6 +67,7 @@ async def update_provider(provider: ProviderName, data: AIProviderUpdate, reques
         row.key_last4 = crypto.last4(data.api_key.strip())
         row.rotated_at = datetime.now(timezone.utc)
         row.last_test_ok, row.last_test_message, row.available_models = None, None, []
+        await ai_router.set_setting(db, f"ai_tier_{provider}", None)
         changes["key"] = f"nova (final {row.key_last4})"
     if data.paid_tier_confirmed is not None:
         row.paid_tier_confirmed = changes["paid_tier_confirmed"] = data.paid_tier_confirmed
@@ -96,7 +98,8 @@ async def test_provider(provider: ProviderName, request: Request, admin: SuperAd
     try:
         client = ai_router.build_provider(provider, crypto.decrypt(row.api_key_encrypted))
         models = await client.list_models()
-        row.available_models = [{"id": m.id, "label": m.label} for m in models]
+        known = {m["id"]: m for m in (row.available_models or [])}
+        row.available_models = [{**{k: v for k, v in known.get(m.id, {}).items() if k in ("status", "checked_at")}, "id": m.id, "label": m.label} for m in models]
         row.last_test_ok, row.last_test_message = True, f"Conexão ok: {len(models)} modelos disponíveis."
     except (AIProviderError, crypto.CryptoNotConfigured) as exc:
         row.last_test_ok, row.last_test_message = False, str(exc)[:300]
@@ -104,6 +107,48 @@ async def test_provider(provider: ProviderName, request: Request, admin: SuperAd
     await db.commit()
     await db.refresh(row)
     return await _out(db, row)
+
+
+async def _probe(db, provider: str) -> tuple[AIProvider, dict]:
+    row = await _get_or_create(db, provider)
+    if not row.api_key_encrypted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cadastre a chave antes de testar.")
+    try:
+        client = ai_router.build_provider(provider, crypto.decrypt(row.api_key_encrypted))
+        found = {m.id: m.label for m in await client.list_models()}
+    except (AIProviderError, crypto.CryptoNotConfigured) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    row.available_models = [{"id": k, "label": v} for k, v in found.items()]
+    res = await recommend.probe(row, client)
+    await ai_router.set_setting(db, f"ai_tier_{provider}", res["tier"])
+    ok = sum(s == "ok" for s in res["models"].values())
+    row.last_test_at = datetime.now(timezone.utc)
+    row.last_test_ok, row.last_test_message = True, f"Conexão ok: {len(found)} modelos de texto na lista, {ok} de {len(res['models'])} testados responderam."
+    return row, res
+
+
+@router.post("/providers/{provider}/probe", response_model=AIProviderOut)
+async def probe_provider(provider: ProviderName, request: Request, admin: SuperAdmin, db: DB):
+    """Uma chamada mínima em cada modelo candidato: mostra o que a chave usa de verdade e o plano dela."""
+    row, res = await _probe(db, provider)
+    await audit.record(db, "admin.ai_provider_probe", actor_id=admin.id, target=f"ai:{provider}", details=res, request=request)
+    await db.commit()
+    await db.refresh(row)
+    return await _out(db, row)
+
+
+@router.post("/providers/{provider}/recommended")
+async def apply_recommended(provider: ProviderName, request: Request, admin: SuperAdmin, db: DB):
+    """Testa os modelos, liga o provedor e grava o roteamento recomendado (substitui o atual)."""
+    row, _ = await _probe(db, provider)
+    try:
+        routes = await recommend.apply(db, row)
+    except recommend.NothingToRecommend as exc:
+        await db.commit()  # guarda a situação dos modelos
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    await audit.record(db, "admin.ai_recommended", actor_id=admin.id, target=f"ai:{provider}", details={"routes": routes}, request=request)
+    await db.commit()
+    return {"routes": routes}
 
 
 @router.put("/general")

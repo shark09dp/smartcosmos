@@ -15,8 +15,12 @@ PRESETS: dict[str, dict] = {
                "hdr": 0.3, "local_contrast": 0.15, "contrast": 0.25, "saturation": 1.3},
     "milky_way": {**_BASE, "gradient_strength": 0.8, "stretch": 0.45, "background_level": 0.14, "denoise_strength": 0.35,
                   "star_reduction": 0.25, "local_contrast": 0.2, "contrast": 0.2, "saturation": 1.35, "crop_pct": 1.5},
+    # Lua: outro tratamento (services/imaging/lunar.py). Só usa deconvolution (nitidez), stretch (brilho), denoise,
+    # local_contrast, contrast e saturation (cor mineral); o resto fica desligado.
+    "lunar": {**_BASE, "gradient": "none", "gradient_strength": 0.0, "color_calibration": "none", "deconvolution": 0.6, "stretch": 0.5,
+              "denoise": "none", "denoise_strength": 0.3, "local_contrast": 0.3, "contrast": 0.2, "saturation": 1.3, "crop_pct": 0.0},
 }
-PRESET_LABELS = {"natural": "Natural", "nebula": "Nebulosa", "galaxy": "Galáxia", "milky_way": "Via Láctea"}
+PRESET_LABELS = {"natural": "Natural", "nebula": "Nebulosa", "galaxy": "Galáxia", "milky_way": "Via Láctea", "lunar": "Lua"}
 
 
 def resolve_params(preset: str, overrides: dict | None) -> dict:

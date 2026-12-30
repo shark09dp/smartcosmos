@@ -21,10 +21,11 @@ from ..core.license_mode import noncommercial_allowed
 from ..models.plan import Plan
 from ..models.processing import AstroFrame, ProcessingJob
 from ..models.sky import ImagingSession
-from ..schemas.processing import AnalyzeIn, CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn, UploadIn
+from ..schemas.processing import AnalyzeIn, CopilotIn, FrameBulk, FrameOut, FrameType, FrameUpdate, JobOut, ProcessIn, StackIn, StackMode, UploadIn
 from ..services import copilot, custom_targets, jobs, night_copilot, quota_service, storage, treatment_advisor, treatment_knowledge
 from ..services.astro.catalog import TARGETS_BY_KEY
 from ..services.frames import diagnosis as diag
+from ..services.frames import preflight
 from ..services.frames.formats import SUPPORTED_EXTS, ext_of, family
 from ..services.imaging_options import PRESET_LABELS, PRESETS, resolve_params
 
@@ -115,6 +116,11 @@ async def processing_sessions(user: CurrentUser, db: DB):
 
 # ---------------------------------------------------------------- frames
 
+def _target_kind(s: ImagingSession) -> str | None:
+    target = TARGETS_BY_KEY.get(s.target_key or "")
+    return target.kind if target else ((s.plan or {}).get("target") or {}).get("kind")
+
+
 def _frame_dict(f: AstroFrame) -> dict:
     return {"id": f.id, "frame_type": f.frame_type, "status": f.status, "exif": f.exif or {}, "metrics": f.metrics or {}, "user_decision": f.user_decision}
 
@@ -144,7 +150,7 @@ def _frame_out(f: AstroFrame, judged: dict | None, retention_days: int | None = 
 async def list_frames(session_id: uuid.UUID, user: CurrentUser, db: DB):
     s = await _own_session(db, user, session_id)
     frames = await _session_frames(db, s.id)
-    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan)
+    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan, _target_kind(s))
     retention = await db.scalar(select(Plan.retention_days_raw).where(Plan.id == user.plan_id))
     return [_frame_out(f, d["frames"].get(str(f.id)), retention) for f in frames]
 
@@ -408,6 +414,11 @@ async def bulk_frames(session_id: uuid.UUID, data: FrameBulk, user: CurrentUser,
                 if f.status in ("ready", "failed"):
                     f.status = "uploaded"
                     to_analyze.append(f.id)
+    elif data.action == "reanalyze":
+        for f in rows:
+            if f.status in ("ready", "failed"):
+                f.status, f.error = "uploaded", None
+                to_analyze.append(f.id)
     else:
         for f in rows:
             f.user_decision = None if data.action == "auto" else data.action
@@ -421,7 +432,7 @@ async def bulk_frames(session_id: uuid.UUID, data: FrameBulk, user: CurrentUser,
 async def session_diagnosis(session_id: uuid.UUID, user: CurrentUser, db: DB):
     s = await _own_session(db, user, session_id)
     frames = await _session_frames(db, s.id)
-    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan)
+    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan, _target_kind(s))
     d.pop("frames")
     return d
 
@@ -482,6 +493,24 @@ def _estimate_stack_bytes(lights: list[AstroFrame], drizzle: int = 1) -> int:
     return w * h * 3 * 4 * drizzle * drizzle + 2_000_000  # FITS float32 (depois do debayer; 4x maior com drizzle 2x) + previews
 
 
+def _preflight(s: ImagingSession, frames: list[AstroFrame], judged: dict, mode: str) -> dict:
+    dicts = [_frame_dict(f) for f in frames]
+    accepted = [f for f in dicts if f["frame_type"] == "light" and f["status"] == "ready" and judged[str(f["id"])]["decision"] == "accept"]
+    return preflight.check(dicts, accepted, _target_kind(s), mode)
+
+
+@router.get("/sessions/{session_id}/stack/preflight")
+async def stack_preflight(session_id: uuid.UUID, user: CurrentUser, db: DB, mode: StackMode = "auto"):
+    """Método sugerido e avisos antes de processar. Não cria nada."""
+    s = await _own_session(db, user, session_id)
+    frames = await _session_frames(db, s.id)
+    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan, _target_kind(s))
+    out = _preflight(s, frames, d["frames"], mode)
+    out["pending"] = d["summary"]["pending"]
+    out["can_start"] = out["can_start"] and not out["pending"]
+    return out
+
+
 @router.post("/sessions/{session_id}/stack", response_model=JobOut, status_code=status.HTTP_201_CREATED)
 async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, db: DB):
     s = await _own_session(db, user, session_id)
@@ -493,21 +522,30 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
 
     async def accepted(session: ImagingSession) -> tuple[list[AstroFrame], list[AstroFrame], dict]:
         frames = await _session_frames(db, session.id)
-        d = diag.diagnose([_frame_dict(f) for f in frames], session.plan)
+        d = diag.diagnose([_frame_dict(f) for f in frames], session.plan, _target_kind(session))
         if d["summary"]["pending"]:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Espere a análise de todos os arquivos de \"{session.title}\" terminar antes de empilhar.")
         judged = d["frames"]
         good = [f for f in frames if f.frame_type == "light" and f.status == "ready" and judged[str(f.id)]["decision"] == "accept"]
         return frames, good, judged
 
+    frames, lights, judged = await accepted(s)
+    pre = _preflight(s, frames, judged, data.mode)
+    mode = pre["mode"]
+    if mode != "deep_sky" and data.extra_session_ids:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Juntar noites só funciona no método de céu profundo.")
+    if mode == "lunar" or (mode == "single" and pre["suggested"] == "lunar"):
+        lights = [f for f in lights if str(f.id) in set(pre["use_ids"])]
+
     def calib_ids(frames: list[AstroFrame]) -> dict:
+        bad = {str(f["id"]) for f in preflight.bad_flats([_frame_dict(f) for f in frames if f.frame_type == "flat"])}
+
         def ready(t):
-            return [str(f.id) for f in frames if f.frame_type == t and f.status == "ready"]
+            return [str(f.id) for f in frames if f.frame_type == t and f.status == "ready" and str(f.id) not in bad]
 
         return {"dark_ids": ready("dark") if data.use_darks else [], "flat_ids": ready("flat") if data.use_flats else [],
                 "bias_ids": ready("bias") if data.use_bias else [], "flat_dark_ids": ready("flat_dark") if data.use_flat_darks else []}
 
-    frames, lights, judged = await accepted(s)
     scored = [(judged[str(f.id)]["score"] or 0, f) for f in lights]
     groups = []
     for extra_id in dict.fromkeys(data.extra_session_ids):
@@ -517,8 +555,8 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
             raise HTTPException(status.HTTP_409_CONFLICT, f"A sessão \"{other.title}\" não tem lights aceitos.")
         scored += [(o_judged[str(f.id)]["score"] or 0, f) for f in o_lights]
         groups.append({"session_id": str(other.id), "title": other.title, "light_ids": [str(f.id) for f in o_lights], **calib_ids(o_frames)})
-    if len(scored) < 2:
-        raise HTTPException(status.HTTP_409_CONFLICT, "São precisos pelo menos 2 lights aceitos para empilhar.")
+    if len(scored) < (1 if mode == "single" else 2):
+        raise HTTPException(status.HTTP_409_CONFLICT, "São precisos pelo menos 2 lights aceitos para empilhar." if mode != "single" else "Nenhum light aceito nesta sessão.")
     scored.sort(key=lambda t: -t[0])  # o melhor vira a referência
     all_lights = [f for _, f in scored]
     plan = await db.get(Plan, user.plan_id)
@@ -537,7 +575,8 @@ async def create_stack(session_id: uuid.UUID, data: StackIn, user: CurrentUser, 
         **calib_ids(frames),
         "groups": groups,
         "rejection": data.rejection, "sigma_low": data.sigma_low, "sigma_high": data.sigma_high,
-        "debayer": data.debayer, "cosmetic": data.cosmetic, "drizzle": data.drizzle, "pixfrac": data.pixfrac,
+        "mode": mode, "suggested_mode": pre["suggested"], "keep_pct": data.keep_pct, "left_out": len(pre["left_ids"]), "ignored_flats": len(pre["ignored_flat_ids"]),
+        "debayer": data.debayer, "cosmetic": data.cosmetic, "drizzle": data.drizzle if mode == "deep_sky" else 1, "pixfrac": data.pixfrac,
         "limited_from": limited,
         "hints": _hints(s, lights[0], None, await custom_targets.resolve(db, user.id, s.target_key)),
     }
@@ -570,7 +609,10 @@ async def create_process(job_id: uuid.UUID, data: ProcessIn, user: CurrentUser, 
     if src.kind != "stack" or src.status != "done":
         raise HTTPException(status.HTTP_409_CONFLICT, "O tratamento parte de um empilhamento concluído.")
     s = await db.get(ImagingSession, src.session_id)
-    params = {"preset": data.preset, "params": resolve_params(data.preset, data.overrides.model_dump(exclude_none=True))}
+    lunar_stack = (src.result or {}).get("mode") == "lunar"
+    if lunar_stack != (data.preset == "lunar") and (lunar_stack or (src.result or {}).get("mode")):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Este resultado é da Lua: use o preset Lua." if lunar_stack else "O preset Lua só serve para resultados do método lunar.")
+    params = {"preset": data.preset, "source": data.source, "params": resolve_params(data.preset, data.overrides.model_dump(exclude_none=True))}
     analysis, _ = await _latest_analysis(db, src)
     astro_file = ((analysis or {}).get("astrometry") or {}).get("file")
     if astro_file:
@@ -603,7 +645,7 @@ async def create_copilot(session_id: uuid.UUID, data: CopilotIn, user: CurrentUs
     frames = await _session_frames(db, s.id)
     if not frames:
         raise HTTPException(status.HTTP_409_CONFLICT, "Envie os frames da sessão antes de pedir o relatório do Copiloto.")
-    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan)
+    d = diag.diagnose([_frame_dict(f) for f in frames], s.plan, _target_kind(s))
     stack_result, process_report = None, None
     if data.stack_job_id:
         stack_job = await _own_job(db, user, data.stack_job_id)
@@ -701,6 +743,7 @@ def _advice_context(stack_job: ProcessingJob, analysis: dict) -> dict:
     r = stack_job.result or {}
     return {
         "target_kind": hints.get("target_kind"), "target_kind_label": KIND_LABELS.get(hints.get("target_kind") or ""),
+        "mode": r.get("mode"), "quality": r.get("quality"),
         "target_name": hints.get("target_name"), "has_flats": bool((r.get("masters") or {}).get("flat")),
         "frames": len(r.get("used") or []), "integration_s": r.get("integration_s"), "calibration": list((r.get("masters") or {}).keys()),
     }

@@ -2,6 +2,17 @@ import type { HelpBlock } from "@/src/help/types";
 
 const blocks: HelpBlock[] = [
   { type: "p", text: "Empilhar é somar várias fotos do mesmo alvo para que o sinal (estrelas, nebulosa) cresça mais rápido que o ruído. Com 16 frames, o ruído cai para cerca de um quarto." },
+  { type: "callout", kind: "tip", title: "Lua, planeta ou céu profundo?", text: "Antes de iniciar, o quadro **Antes de empilhar** diz qual método combina com as suas fotos, quantas entram e o que pode dar errado. Você pode trocar o método." },
+  {
+    type: "table",
+    caption: "Os métodos",
+    headers: ["Método", "Como alinha", "Para quê"],
+    rows: [
+      ["Lua", "Pelo disco e por regiões da superfície; usa só as fotos mais nítidas de uma mesma exposição", "Lua inteira no quadro"],
+      ["Céu profundo", "Pelas estrelas", "Nebulosas, galáxias, aglomerados, Via Láctea"],
+      ["Melhor foto", "Não empilha: escolhe a melhor foto e deixa pronta para tratar", "Planetas (ainda sem empilhamento próprio) ou quando o empilhamento não ajuda"],
+    ],
+  },
   {
     type: "flow",
     nodes: [
@@ -27,7 +38,9 @@ const blocks: HelpBlock[] = [
     ],
   },
   { type: "callout", kind: "info", text: "O resultado é salvo em FITS 32 bits (dado linear, sem stretch). A imagem que aparece na tela é só uma versão esticada para você ver. O tratamento parte do FITS." },
+  { type: "callout", kind: "info", title: "Nunca pior que a foto sozinha", text: "No fim, o SmartCosmos compara o empilhamento com a melhor foto (ruído, detalhe e quantas alinharam). Se o empilhamento perder ou falhar, a melhor foto vira a base do tratamento, e a tela explica o motivo." },
   { type: "faq", items: [
+    { q: "Por que a Lua não usou todas as minhas fotos?", a: "Exposições diferentes não se misturam, fotos com a Lua cortada ficam de fora e só as mais nítidas entram: a turbulência do ar borra uma parte delas. O quadro de conferência mostra a conta." },
     { q: "Por que meu plano empilha menos frames do que enviei?", a: "Cada plano tem um limite de lights por empilhamento. Usamos os de melhor nota." },
     { q: "Posso empilhar fotos de noites diferentes?", a: "Sim. Em \"Juntar com outras noites\", marque as outras sessões do mesmo alvo. Cada noite é calibrada com os próprios darks e flats e depois tudo é alinhado e integrado junto." },
   ] },

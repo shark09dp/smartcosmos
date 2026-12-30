@@ -169,3 +169,27 @@ def analyze(img: np.ndarray, scale_arcsec: float | None = None) -> dict:
         green = float(np.mean(rgb[:, 1] - (rgb[:, 0] + rgb[:, 2]) / 2) / max(float(np.mean(rgb)), 1e-9)) if sel.any() else 0.0
         out["color"].update({"star_factors": [round(x, 3) for x in factors] if factors else None, "green_excess_pct": _round(green * 100, 2)})
     return out
+
+
+def analyze_lunar(img: np.ndarray, scale_arcsec: float | None = None) -> dict:
+    """Medidas que importam na Lua (linear): tamanho, fase, cor, pontos estourados e nitidez."""
+    from . import lunar
+
+    h, w, c = img.shape
+    lum = np.ascontiguousarray(img.mean(axis=2), np.float32)
+    out = {"kind": "lunar", "width": w, "height": h, "channels": c, "scale_arcsec": scale_arcsec,
+           "fov_deg": [round(w * scale_arcsec / 3600, 3), round(h * scale_arcsec / 3600, 3)] if scale_arcsec else None,
+           "stars": {}, "signal": {}, "gradient": {}, "astrometry": {}}
+    d = lunar.find_disk(lum)
+    if d is None:
+        out["moon"] = None
+        return out
+    m = lunar.lit_mask(lum, d["cx"], d["cy"], d["r"])
+    med = np.median(img[m], axis=0)
+    out["moon"] = {
+        "radius_px": round(d["r"], 1), "lit_pct": d["lit_pct"], "clipped_pct": round(float(np.mean(lum[m] >= 0.95)) * 100, 3),
+        "sharpness": round(lunar.sharpness(lum, m), 5),
+        "contrast": round(float(np.percentile(lum[m], 95) / max(float(np.percentile(lum[m], 5)), 1e-6)), 2),
+        "color_cast_pct": round(float(np.max(np.abs(med / med.mean() - 1))) * 100, 1) if c == 3 else 0.0,
+    }
+    return out

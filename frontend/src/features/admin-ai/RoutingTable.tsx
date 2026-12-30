@@ -7,6 +7,8 @@ import { Button, Card, Select, useToast } from "@/src/components/ui";
 import { ApiError, api, json } from "@/src/services/http";
 import type { AIProviderInfo, Plan, ProviderName, RoutingRow } from "@/src/services/types";
 
+import { MODEL_STATUS } from "./ProviderCard";
+
 export const TASK_LABEL: Record<string, string> = {
   copilot_report: "Relatório do Copiloto",
   frame_tips: "Dicas por frame",
@@ -54,6 +56,7 @@ export function RoutingTable({ initial, plans, providers, tasks }: { initial: Ro
         {models.map((m) => (
           <option key={m.id} value={m.id}>
             {m.id}
+            {m.status && m.status !== "ok" ? ` (${MODEL_STATUS[m.status].label})` : ""}
           </option>
         ))}
       </Select>

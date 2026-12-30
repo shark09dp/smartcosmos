@@ -1,5 +1,23 @@
 # Changelog técnico
 
+## [2026-12-30] Processamento lunar, conferência prévia e Gemini configurado
+
+**Objetivo:** o resultado nunca ser pior que a foto sozinha. A Lua era alinhada por estrelas e tratada como nebulosa; agora tem método próprio, e o sistema sugere o método e avisa antes de iniciar.
+
+**Arquivos:**
+- `services/imaging/lunar.py`: disco da Lua, alinhamento pela superfície (global e por regiões), integração com rejeição e tratamento "Lua".
+- `services/imaging/quality.py`: comparação do empilhamento com a melhor foto e conferência do tratamento.
+- `services/frames/preflight.py` e `GET /sessions/{id}/stack/preflight`: método sugerido, frames que entram e avisos.
+- `services/frames/diagnosis.py`: diagnóstico próprio para a Lua. Ação em lote `reanalyze` ("Medir de novo").
+- `workers/processing_tasks.py`: métodos `lunar`, `deep_sky` e `single`; a melhor foto fica guardada (`frame.fits`) e assume se o empilhamento perder ou falhar.
+- `services/ai/recommend.py`, `POST /admin/ai/providers/{p}/probe` e `/recommended`: testa os modelos e preenche o roteamento.
+- `services/ai/gemini_provider.py`: folga para modelos que raciocinam antes de responder, só modelos de texto na lista e erros traduzidos.
+- Telas: `PreflightPanel.tsx`, `StackTab`, `ProcessTab`, `FramesTab`, `ProviderCard`, `RoutingTable`.
+
+**Regras:** sem dependência nova e sem mudança de schema. Nenhuma foto vai para a IA (D-006). Decisões em D-011.
+
+**Como validar:** `pytest tests/test_lunar.py tests/test_processing.py tests/test_admin_ai.py`. Na tela, abra uma sessão da Lua: Empilhar mostra "Antes de empilhar" com o método Lua; em Tratar, compare com a melhor foto.
+
 ## [2026-12-18] Tratamento inteligente e melhorias maiores (BL-007, BL-010, BL-011, BL-013)
 
 **Objetivo:** facilitar ao máximo o tratamento. O SmartCosmos identifica o que a imagem tem de problema, recomenda o tratamento (um clique aplica) e a IA explica. Além disso:

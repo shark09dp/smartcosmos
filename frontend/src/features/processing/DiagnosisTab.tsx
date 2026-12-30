@@ -1,7 +1,7 @@
 "use client";
 
 /** Diagnóstico da sessão: números da noite e achados com o que fazer. Tudo calculado, sem IA. */
-import { Clock, Focus, Images, Stars } from "lucide-react";
+import { Clock, Focus, Images, Moon, Stars } from "lucide-react";
 import { Banner, Card, EmptyState, KpiCard, StatusBadge } from "@/src/components/ui";
 import type { Diagnosis } from "@/src/services/types";
 import { SEVERITY_TONE } from "./labels";
@@ -29,8 +29,14 @@ export function DiagnosisTab({ diagnosis }: { diagnosis: Diagnosis }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard icon={Images} label="Lights aceitos" value={`${s.lights_accepted} de ${s.counts.light}`} hint={`${s.counts.dark} darks · ${s.counts.flat} flats · ${s.counts.bias} bias`} />
         <KpiCard icon={Clock} label="Integração" value={s.integration_label} hint={s.exposures_s.length ? `exposições: ${s.exposures_s.map((e) => `${e} s`).join(", ")}` : "exposição não informada"} />
+        {s.mode === "lunar" ? (
+          <KpiCard icon={Moon} label="Método sugerido" value="Lua" hint={s.mode_reason} />
+        ) : (
+          <>
         <KpiCard icon={Focus} label="HFR mediano (foco)" value={`${n(s.medians.hfr_px)} px`} hint={`excentricidade ${n(s.medians.eccentricity, 2)}`} />
         <KpiCard icon={Stars} label="Estrelas por frame" value={n(s.medians.stars, 0)} hint={s.isos.length ? `ISO ${s.isos.join(", ")}` : undefined} />
+          </>
+        )}
       </div>
       {diagnosis.ready_to_stack ? (
         <Banner tone="success" title="Pronto para empilhar">

@@ -23,6 +23,7 @@ const blocks: HelpBlock[] = [
       ["Nota", "0 a 100, comparando com a mediana da noite", "Os melhores viram a referência do empilhamento"],
     ],
   },
+  { type: "callout", kind: "info", title: "Fotos da Lua", text: "Na Lua não há estrelas para medir. O SmartCosmos mede a **nitidez** da superfície, quanto da Lua ficou **fora do quadro** e se há áreas **estouradas**. Fotos enviadas antes desta versão precisam de **Medir de novo** (selecione e use a ação em lote)." },
   { type: "callout", kind: "tip", text: "Os arquivos de calibração mudam muito o resultado: **darks** tiram o ruído térmico e os pixels quentes; **flats** tiram a vinheta e as manchas de poeira; **bias** ajudam a calibrar os flats. O diagnóstico avisa quando falta algum." },
   { type: "callout", kind: "info", title: "Retenção dos originais", text: "Os originais contam na cota do plano. No plano gratuito, o RAW de uma sessão que **já tem empilhamento pronto** é apagado depois de 7 dias: a tela mostra a data e o botão **Baixar o original** antes disso. Miniaturas, medidas, empilhamentos e tratamentos continuam. Excluir um arquivo devolve o espaço na hora." },
 ];

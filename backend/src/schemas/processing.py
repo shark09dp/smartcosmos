@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 FrameType = Literal["light", "dark", "flat", "bias", "flat_dark"]
 Decision = Literal["accept", "reject"]
-Preset = Literal["natural", "nebula", "galaxy", "milky_way"]
+Preset = Literal["natural", "nebula", "galaxy", "milky_way", "lunar"]
+StackMode = Literal["auto", "lunar", "deep_sky", "single"]
 ExportFormat = Literal["jpg", "png", "tiff", "fits"]
 
 
@@ -61,13 +62,15 @@ class FrameBulk(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ids: list[uuid.UUID] = Field(min_length=1, max_length=2000)
-    action: Literal["accept", "reject", "auto", "delete", "set_type"]
+    action: Literal["accept", "reject", "auto", "delete", "set_type", "reanalyze"]
     frame_type: FrameType | None = None
 
 
 class StackIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    mode: StackMode = "auto"   # auto = o método sugerido pela conferência prévia (services/frames/preflight.py)
+    keep_pct: int = Field(default=60, ge=20, le=100)   # Lua: % das fotos mais nítidas que entram
     rejection: bool = True
     sigma_low: float = Field(default=3.0, ge=1.0, le=6.0)
     sigma_high: float = Field(default=3.0, ge=1.0, le=6.0)
@@ -107,6 +110,7 @@ class ProcessIn(BaseModel):
 
     preset: Preset = "natural"
     overrides: ProcessOverrides = ProcessOverrides()
+    source: Literal["auto", "stack", "frame"] = "auto"   # auto = o que a comparação de qualidade recomendou
     preview: bool = True
     formats: list[ExportFormat] = Field(default_factory=lambda: ["jpg", "tiff"], min_length=1, max_length=4)
 

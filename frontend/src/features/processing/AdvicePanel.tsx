@@ -112,9 +112,11 @@ export function AdvicePanel({ stackId, onApply }: { stackId: string; onApply: (p
           <Stethoscope className="h-4 w-4" aria-hidden /> Diagnóstico da imagem
         </h2>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" icon={Crosshair} onClick={openSolve} disabled={analyzing}>
-            Definir alvo
-          </Button>
+          {data.analysis?.kind !== "lunar" && (
+            <Button variant="ghost" icon={Crosshair} onClick={openSolve} disabled={analyzing}>
+              Definir alvo
+            </Button>
+          )}
           <Button variant="ghost" icon={RefreshCw} onClick={() => analyze(false)} loading={busy === "analyze" || analyzing}>
             Analisar de novo
           </Button>
