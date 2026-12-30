@@ -428,3 +428,42 @@ async def test_retencao_apaga_original_so_com_empilhamento_e_avisa(world, queued
     assert (await _usage(world, world.ha))["used"] < used_before
     out = (await world.client.get(f"/sessions/{s['id']}/frames", headers=world.ha)).json()[0]
     assert out["original_url"] is None and out["expires_at"] is None
+
+
+MOON_DISK = {"radius_frac": 0.4, "radius_px": 1400, "cut_pct": 0.0, "sharpness": 0.015, "clipped_pct": 0.0, "lit_pct": 99.0}
+
+
+async def test_lua_conferencia_previa_e_job(world, queued):
+    s = await _session(world, title="Lua")
+    ids = [(await _upload(world, s["id"], _fits(100 + i), name=f"m{i}.fits")).json()["id"] for i in range(4)]
+    flat = (await _upload(world, s["id"], _fits(value=0.9), name="f.fits", frame_type="flat")).json()["id"]
+    for i, fid in enumerate(ids):
+        await _ready(world, fid, metrics={"stars": 4, "disk": MOON_DISK}, exif={"exposure_s": 0.0125 if i else 0.04, "iso": 100})
+    await _ready(world, flat, frame_type="flat", metrics={"median": 1.0})
+    url = f"/sessions/{s['id']}/stack/preflight"
+    p = (await world.client.get(url, headers=world.ha)).json()
+    assert p["mode"] == "lunar" and set(p["use_ids"]) == set(ids[1:]) and p["can_start"] and p["needs_confirmation"]
+    assert (await world.client.get(url, headers=world.hb)).status_code == 404
+    r = await world.client.post(f"/sessions/{s['id']}/stack", json={}, headers=world.ha)
+    assert r.status_code == 201, r.text
+    params = r.json()["params"]
+    assert params["mode"] == "lunar" and set(params["light_ids"]) == set(ids[1:]) and params["flat_ids"] == [] and params["left_out"] == 1
+
+
+async def test_preset_da_lua_so_em_resultado_da_lua(world, queued):
+    s = await _session(world)
+    job = await _done_stack(world, s["id"])
+    job.result = {**job.result, "mode": "lunar", "quality": {"winner": "frame", "reasons": ["x"]}}
+    await world.db.flush()
+    url = f"/jobs/{job.id}/process"
+    assert (await world.client.post(url, json={"preset": "nebula"}, headers=world.ha)).status_code == 422
+    r = await world.client.post(url, json={"preset": "lunar", "source": "stack"}, headers=world.ha)
+    assert r.status_code == 201 and r.json()["params"]["source"] == "stack"
+
+
+async def test_medir_de_novo_em_lote(world, queued):
+    s = await _session(world)
+    fid = (await _upload(world, s["id"], _fits(120))).json()["id"]
+    await _ready(world, fid)
+    r = await world.client.post(f"/sessions/{s['id']}/frames/bulk", json={"ids": [fid], "action": "reanalyze"}, headers=world.ha)
+    assert r.status_code == 200 and queued[-1] == ("analyze", (fid,))

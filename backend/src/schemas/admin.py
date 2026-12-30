@@ -71,6 +71,7 @@ class AIProviderOut(BaseModel):
     last_test_ok: bool | None
     last_test_message: str | None
     blocker: str | None
+    tier: str | None = None   # "free" quando o provedor respondeu com a cota gratuita
 
 
 class AIProviderUpdate(BaseModel):

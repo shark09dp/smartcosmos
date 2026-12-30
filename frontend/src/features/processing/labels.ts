@@ -39,11 +39,15 @@ export const JOB_KIND: Record<JobKind, string> = {
   night_copilot: "Copiloto da noite",
 };
 
+/** Ajustes que o tratamento da Lua usa, com o nome que faz sentido nela. */
+export const LUNAR_LABEL = { deconvolution: "Nitidez das crateras", stretch: "Brilho", saturation: "Cor mineral do solo" } as const;
+
 export const PROBLEM_TONE: Record<string, Tone> = { danger: "danger", warning: "warning", info: "info", success: "success" };
 
 /** Nome legível de cada parâmetro do tratamento (motivos da recomendação). */
 export const PARAM_LABEL: Record<string, string> = {
   preset: "Preset",
+  stretch: "Brilho",
   gradient: "Gradiente",
   gradient_strength: "Força do gradiente",
   color_calibration: "Calibração de cor",
@@ -72,4 +76,10 @@ export function seconds(s: number | null | undefined): string {
   const m = Math.floor(s / 60);
   const r = Math.round(s % 60);
   return r ? `${m} min ${r} s` : `${m} min`;
+}
+
+/** Exposição como na câmera: 1/80 s, 30 s. */
+export function exposure(s: number | null | undefined): string {
+  if (!s) return "—";
+  return s < 0.4 ? `1/${Math.round(1 / s)} s` : seconds(s);
 }

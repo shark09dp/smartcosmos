@@ -134,6 +134,7 @@ Decisões de produto ou jurídicas vão em `docs/DECISOES.md`; pendências em `d
 - **Fase 3 (concluída):** upload em streaming, leitura de RAW/FITS/TIFF, diagnóstico de frames e previews (imagem científica separada, `Dockerfile.worker`).
 - **Fase 4 (concluída):** empilhamento com calibração e rejeição, tratamento ("Auto-Cosmos"), slider antes/depois e Copiloto IA.
 - **Melhorias maiores (2026-12-18, na `develop`):** tratamento inteligente (análise, recomendação, plate solving e cor fotométrica, IA que explica), debayer MHC, drizzle, várias noites, upload retomável, retenção dos originais, alvos personalizados, lembretes no sino, faixa do eclipse, Copiloto da noite, tour, Pergunte ao manual e ficha em PDF. Pendências em BL-011 e BL-013.
+- **Processamento lunar (2026-12-30, em `feat/processamento-lunar`):** método próprio para a Lua, conferência antes de empilhar, comparação com a melhor foto (D-011) e configuração recomendada do Gemini. Pendências em BL-014.
 
 ## 8. Pontos em aberto
 - Adaptador do GraXpert validado com os modelos reais, mas a IA é lenta só com CPU; o diagnóstico e a recomendação de tratamento precisam de ajuste com sessões reais (BL-013).

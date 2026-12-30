@@ -8,7 +8,14 @@ from typing import Protocol
 
 
 class AIProviderError(RuntimeError):
-    """Falha do provedor com mensagem segura para exibir (nunca contém a chave)."""
+    """Falha do provedor com mensagem segura para exibir (nunca contém a chave).
+
+    `kind`: busy (sobrecarregado), no_quota (sem cota), blocked (modelo indisponível para a conta), error.
+    `free_tier`: True se o provedor respondeu com a cota do plano gratuito."""
+
+    def __init__(self, message: str, kind: str = "error", free_tier: bool = False):
+        super().__init__(message)
+        self.kind, self.free_tier = kind, free_tier
 
 
 @dataclass

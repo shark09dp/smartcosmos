@@ -106,11 +106,12 @@ export interface AIProviderInfo {
   paid_tier_confirmed: boolean;
   monthly_budget_usd: number | null;
   month_cost_usd: number;
-  available_models: { id: string; label: string }[];
+  available_models: { id: string; label: string; status?: "ok" | "busy" | "no_quota" | "blocked" | "error"; checked_at?: string }[];
   last_test_at: string | null;
   last_test_ok: boolean | null;
   last_test_message: string | null;
   blocker: string | null;
+  tier: "free" | null;
 }
 
 export interface AIOverview {
@@ -358,6 +359,8 @@ export interface FrameMetrics {
   median?: number | null;
   mean?: number | null;
   std?: number | null;
+  /** Disco da Lua (null = não há; ausente = medida antiga). */
+  disk?: { radius_px: number; cut_pct: number; lit_pct: number; sharpness: number; clipped_pct: number } | null;
 }
 
 export interface Frame {
@@ -405,6 +408,9 @@ export interface Diagnosis {
     medians: { hfr_px: number | null; stars: number | null; background: number | null; eccentricity: number | null; fwhm_px: number | null };
     pending: number;
     failed: number;
+    mode: StackMode;
+    mode_label: string;
+    mode_reason: string;
   };
   findings: Finding[];
   ready_to_stack: boolean;
@@ -412,6 +418,34 @@ export interface Diagnosis {
 
 export type JobKind = "stack" | "process_preview" | "process" | "copilot" | "analysis" | "treatment_ai" | "night_copilot";
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+
+export type StackMode = "lunar" | "deep_sky" | "single";
+
+/** Conferência antes de empilhar: método sugerido, fotos previstas e avisos. */
+export interface Preflight {
+  mode: StackMode;
+  mode_label: string;
+  suggested: StackMode;
+  suggested_label: string;
+  reason: string;
+  modes: { key: StackMode; label: string }[];
+  use_ids: string[];
+  left_ids: string[];
+  ignored_flat_ids: string[];
+  warnings: Finding[];
+  can_start: boolean;
+  needs_confirmation: boolean;
+  pending: number;
+}
+
+/** Empilhamento x melhor foto. */
+export interface StackQuality {
+  winner: "stack" | "frame";
+  noise_gain: number | null;
+  detail_ratio: number | null;
+  snr_gain: number | null;
+  reasons: string[];
+}
 
 export interface Job {
   id: string;
@@ -432,7 +466,15 @@ export interface Job {
     nights?: number;
     drizzle?: { scale: number; pixfrac: number; holes_pct: number } | null;
     cosmetic_fixed?: number | null;
-    report?: { gradient?: string; denoise?: string; color_factors?: number[] | null; export_size?: [number, number] };
+    mode?: StackMode;
+    fallback?: boolean;
+    quality?: StackQuality;
+    not_sharp?: string[];
+    lunar?: { correlation?: number; seeing_px?: number; radius_px?: number };
+    report?: {
+      gradient?: string; denoise?: string; color_factors?: number[] | null; export_size?: [number, number]; source?: "stack" | "frame";
+      quality?: { issues: string[]; softened?: boolean; first_issues?: string[] };
+    };
     text?: string;
     model?: string;
     ai_generated?: boolean;
@@ -504,12 +546,14 @@ export interface StackAnalysis {
   stars: { fwhm_px: number | null; fwhm_arcsec: number | null; elongation: number | null; count_per_mp: number | null };
   signal: { object_snr: number | null; extended_area_pct: number | null; dynamic_range: number | null };
   gradient: { amplitude_pct: number | null; brightest_side: string };
+  kind?: "lunar";
   hints?: SolveHints;
   astrometry?: { summary?: PlateSolve; error?: string; file?: string };
 }
 
 export interface TreatmentAdvice {
   analysis: StackAnalysis | null;
+  /** Tratamento recomendado. */
   advice: { preset: string; params: ProcessParams; reasons: Record<string, string>; problems: TreatmentProblem[]; next_session: string[] } | null;
   analysis_job: Job | null;
   ai: Job | null;

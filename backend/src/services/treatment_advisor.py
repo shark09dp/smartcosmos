@@ -36,8 +36,48 @@ def choose_preset(a: dict, ctx: dict) -> tuple[str, str]:
     return "natural", "sem um tipo de objeto dominante"
 
 
+def advise_lunar(a: dict, ctx: dict) -> dict:
+    """Lua: a nitidez depende de quanto ruído o empilhamento tirou."""
+    p = dict(PRESETS["lunar"])
+    m = a.get("moon") or {}
+    q = ctx.get("quality") or {}
+    gain = q.get("noise_gain") or 1.0
+    use_frame = q.get("winner") == "frame"
+    reasons = {"preset": "Preset Lua: superfície brilhante com fundo preto, sem os passos de nebulosa."}
+    problems, tips = [], []
+    if use_frame:
+        p["deconvolution"], p["denoise"], p["denoise_strength"] = 0.35, "wavelet", 0.4
+        problems.append(_problem("best_frame", "warning", "A melhor foto venceu o empilhamento", "Motivo: " + "; ".join(q.get("reasons") or []).rstrip(".") + ".",
+                                 "O tratamento parte da melhor foto, com nitidez moderada para não realçar o ruído."))
+        reasons["denoise"] = "Uma foto só tem mais ruído: wavelet leve."
+    else:
+        p["deconvolution"] = 0.75 if gain >= 4 else 0.6 if gain >= 2.5 else 0.45
+        problems.append(_problem("stack_ok", "success", "O empilhamento venceu a melhor foto", "; ".join(q.get("reasons") or ["ruído menor"]).capitalize() + ".",
+                                 "Dá para recuperar mais nitidez sem realçar ruído."))
+        reasons["denoise"] = "O empilhamento já reduziu o ruído: não precisa de mais."
+    reasons["deconvolution"] = f"Ruído {_fmt(gain)}x menor que o de uma foto: nitidez {_fmt(p['deconvolution'], 2)}."
+    if (m.get("color_cast_pct") or 0) > 5:
+        problems.append(_problem("moon_cast", "info", "Lua com cor puxada", f"Os canais diferem {_fmt(m['color_cast_pct'])}% entre si (balanço de branco ou atmosfera).",
+                                 "Cor neutra pela própria Lua; a saturação realça só as diferenças reais do solo."))
+    if (m.get("clipped_pct") or 0) > 0.5:
+        p["stretch"] = 0.35
+        problems.append(_problem("moon_clipped", "warning", "Partes da Lua estouradas", f"{_fmt(m['clipped_pct'])}% sem detalhe.", "Brilho menor. O que estourou na captura não volta."))
+        tips.append("Use uma exposição mais curta: a Lua não pode encostar no lado direito do histograma.")
+    if (m.get("lit_pct") or 0) > 90:
+        p["local_contrast"] = 0.4
+        reasons["local_contrast"] = "Lua cheia tem poucas sombras: contraste local maior."
+        tips.append("Perto do quarto crescente ou minguante, as sombras mostram muito mais relevo que na Lua cheia.")
+    if (ctx.get("frames") or 0) < 30:
+        tips.append("Faça 50 a 100 fotos seguidas com a mesma exposição: dá para ficar só com as mais nítidas.")
+    if "flat" not in (ctx.get("calibration") or []):
+        tips.append("Fotografe em RAW: guarda mais tons que o JPG e permite usar flats.")
+    return {"preset": "lunar", "params": normalize_params(p), "reasons": reasons, "problems": problems, "next_session": tips[:4]}
+
+
 def advise(a: dict, ctx: dict | None = None) -> dict:
     ctx = ctx or {}
+    if a.get("kind") == "lunar":
+        return advise_lunar(a, ctx)
     preset, why_preset = choose_preset(a, ctx)
     p = dict(PRESETS[preset])
     reasons: dict[str, str] = {"preset": f"Preset {preset}: {why_preset}."}

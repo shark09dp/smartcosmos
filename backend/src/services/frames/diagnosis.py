@@ -8,6 +8,8 @@ Os limites estão aqui em cima, documentados. O Copiloto IA só reescreve estes 
 """
 from statistics import median
 
+from . import preflight
+
 MIN_STARS_TO_ALIGN = 15     # menos que isso: o alinhamento por triângulos de estrelas não é confiável
 BLUR_WARN = 1.3             # HFR 30% acima da mediana da sessão
 BLUR_REJECT = 1.5
@@ -85,6 +87,49 @@ def judge_lights(lights: list[dict]) -> tuple[dict[str, dict], dict]:
     return out, m
 
 
+LUNAR_SOFT, LUNAR_BLUR = 0.8, 0.6   # nitidez em relação à mediana das fotos da mesma exposição
+
+
+def judge_lunar(lights: list[dict]) -> tuple[dict[str, dict], dict]:
+    """Lua: o que vale é o disco inteiro e a nitidez da superfície (estrelas e excentricidade não dizem nada aqui)."""
+    measured = [f for f in lights if f.get("status") in ("ready", "archived") and f.get("metrics")]
+
+    def disk(f):
+        return f["metrics"].get("disk") or {}
+
+    groups: dict = {}
+    for f in measured:
+        if disk(f).get("sharpness") and disk(f).get("cut_pct", 0) <= preflight.CUT_PCT:
+            groups.setdefault(preflight._group_key(f), []).append(disk(f)["sharpness"])
+    out: dict[str, dict] = {}
+    for f in measured:
+        d, flags = disk(f), []
+        score = 100.0
+        if "disk" not in f["metrics"]:
+            flags.append(_flag("not_measured", "info", "Medida antiga: meça de novo para achar a Lua"))
+        elif not d:
+            flags.append(_flag("no_moon", "danger", "A Lua não foi encontrada nesta foto"))
+            score = 0
+        else:
+            if d.get("cut_pct", 0) > preflight.CUT_PCT:
+                flags.append(_flag("cut", "danger", f"Lua cortada: {d['cut_pct']:.0f}% fora da foto"))
+                score *= 0.3
+            med = _med(groups.get(preflight._group_key(f), []))
+            if med and d.get("sharpness") is not None:
+                rel = d["sharpness"] / med
+                score *= min(1.0, rel / 1.1)
+                if rel < LUNAR_BLUR:
+                    flags.append(_flag("blur", "danger", "Bem menos nítida que as outras da mesma exposição"))
+                elif rel < LUNAR_SOFT:
+                    flags.append(_flag("soft", "warning", "Menos nítida que as outras da mesma exposição"))
+            if (d.get("clipped_pct") or 0) > 1:
+                flags.append(_flag("saturated", "warning", f"{d['clipped_pct']:.1f}% da Lua estourada"))
+        suggested = "reject" if any(fl["severity"] == "danger" for fl in flags) else "accept"
+        out[str(f["id"])] = {"score": round(score), "flags": flags, "suggested": suggested}
+    return out, {"hfr_px": None, "stars": None, "background": None, "eccentricity": None, "fwhm_px": None,
+                 "sharpness": _med([v for g in groups.values() for v in g])}
+
+
 def final_decision(frame: dict, judged: dict | None) -> str | None:
     """"accept" | "reject" | None (ainda sem medida)."""
     if frame.get("user_decision") in ("accept", "reject"):
@@ -92,12 +137,18 @@ def final_decision(frame: dict, judged: dict | None) -> str | None:
     return judged["suggested"] if judged else None
 
 
-def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
+def diagnose(frames: list[dict], plan: dict | None = None, target_kind: str | None = None) -> dict:
     """`frames`: dicts com id, frame_type, status, exif, metrics, user_decision. `plan`: retrato do planejador (Fase 2)."""
     plan = plan or {}
     by_type = {t: [f for f in frames if f["frame_type"] == t] for t in ("light", "dark", "flat", "bias", "flat_dark")}
     lights = by_type["light"]
-    judged, medians = judge_lights(lights)
+    mode, mode_reason = preflight.subject(lights, target_kind or (plan.get("target") or {}).get("kind"))
+    lunar = mode == "lunar"
+    judged, medians = judge_lunar(lights) if lunar else judge_lights(lights)
+    if mode == "single":  # planeta: poucas estrelas é o normal, não um defeito
+        for j in judged.values():
+            j["flags"] = [fl for fl in j["flags"] if fl["code"] not in ("no_stars", "cloud", "trail", "blur")]
+            j["suggested"] = "accept"
 
     per_frame: dict[str, dict] = {}
     for f in frames:
@@ -140,6 +191,8 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
             reasons = ", ".join(f"{n} por {LABEL_REASON.get(c, c)}" for c, n in sorted(codes.items(), key=lambda x: -x[1]))
             add("rejected", "warning", f"{len(rejected)} de {len(measured)} lights fora do empilhamento",
                 f"Sugestão automática: {reasons or 'decisão sua'}. Você pode mudar a decisão de cada frame.")
+        if lunar:
+            add("lunar", "info", "Sessão da Lua", f"Método sugerido: Lua (superfície), porque {mode_reason}. As fotos são avaliadas pelo disco inteiro e pela nitidez das crateras.")
         if medians["hfr_px"] and medians["hfr_px"] > BAD_FOCUS_HFR:
             add("focus", "warning", f"Foco ou seeing ruim na sessão inteira (HFR mediano {medians['hfr_px']:.1f} px)",
                 "Na próxima noite, foque com zoom no Live View numa estrela brilhante, de preferência com a máscara de Bahtinov, e confira de novo depois de 1 hora (a temperatura mexe no foco).")
@@ -150,7 +203,8 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
                 "Sem acompanhamento: a exposição passou do limite (regra NPF) para esta focal. Use exposições mais curtas. ")
         if len(exp_lights) > 1:
             add("mixed_exposure", "info", "Lights com exposições diferentes",
-                f"Exposições encontradas: {', '.join(f'{e:g} s' for e in exp_lights)}. Dá para empilhar, mas os darks precisam casar com cada grupo.")
+                f"Exposições encontradas: {', '.join(f'{e:g} s' for e in exp_lights)}. " + (
+                    "O empilhamento da Lua usa só um grupo: o que soma mais luz sem estourar." if lunar else "Dá para empilhar, mas os darks precisam casar com cada grupo."))
         rec = plan.get("recommendation") or {}
         npf = ((rec.get("exposure_math") or {}).get("recommended_s"))
         if npf and not (plan.get("rig") or {}).get("tracking") and exp_lights and max(exp_lights) > npf * 1.25:
@@ -162,7 +216,9 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
 
     # Calibração
     darks, flats, bias = by_type["dark"], by_type["flat"], by_type["bias"]
-    if lights and not darks:
+    if lunar and not darks:
+        pass  # exposição de milésimos de segundo: o ruído térmico não aparece
+    elif lights and not darks:
         add("no_darks", "warning", "Sem darks", "Sem darks, o ruído térmico e os pixels quentes ficam na imagem. Faça 15 a 20 com a tampa, mesma exposição, ISO e temperatura dos lights.")
     elif darks and lights:
         exp_d = _uniq([(f.get("exif") or {}).get("exposure_s") for f in darks])
@@ -197,6 +253,9 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
             "exposures_s": exp_lights,
             "isos": iso_lights,
             "medians": medians,
+            "mode": mode,
+            "mode_label": preflight.MODES[mode],
+            "mode_reason": mode_reason,
             "pending": len(pending),
             "failed": len(failed),
         },
@@ -205,4 +264,5 @@ def diagnose(frames: list[dict], plan: dict | None = None) -> dict:
     }
 
 
-LABEL_REASON = {"no_stars": "falta de estrelas", "blur": "desfoque", "trail": "rastro", "cloud": "nuvem"}
+LABEL_REASON = {"no_stars": "falta de estrelas", "blur": "desfoque", "trail": "rastro", "cloud": "nuvem", "no_moon": "falta da Lua na foto",
+                "cut": "Lua cortada"}

@@ -101,7 +101,7 @@ def build_prompt(analysis: dict, advice: dict, context: dict) -> str:
     payload = {
         "alvo": {k: context.get(k) for k in ("target_name", "target_kind") if context.get(k)},
         "medidas": {k: analysis.get(k) for k in ("width", "height", "channels", "background_snr", "gradient", "signal", "stars",
-                                                 "color", "black_clip_pct", "hot_pixels_per_mp", "scale_arcsec", "fov_deg")},
+                                                 "color", "moon", "black_clip_pct", "hot_pixels_per_mp", "scale_arcsec", "fov_deg")},
         "empilhamento": {k: context.get(k) for k in ("frames", "integration_s", "calibration") if context.get(k) is not None},
         "plate_solving": (analysis.get("astrometry") or {}).get("summary"),
         "problemas_detectados": [{"chave": p["key"], "gravidade": p["severity"], "titulo": p["title"], "fato": p["fact"]} for p in advice.get("problems", [])],

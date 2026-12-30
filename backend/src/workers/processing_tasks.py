@@ -22,6 +22,7 @@ from ..services.treatment_knowledge import TREATMENT_SYSTEM
 from .celery_app import celery_app
 
 log = logging.getLogger(__name__)
+AI_RETRY_WAITS_S = (20, 45)   # provedor sobrecarregado (comum no plano gratuito): espera e tenta de novo
 UNEXPECTED = "Erro inesperado no processamento. Tente de novo; se repetir, veja o log do worker."
 
 
@@ -71,6 +72,10 @@ def analyze_frame(frame_id: str) -> str:
         if detected and detected != frame_type:
             frame_type = detected  # o cabeçalho FITS (IMAGETYP) diz o tipo melhor que a escolha em lote
         m = metrics.measure_light(frame) if frame_type == "light" else metrics.measure_calibration(frame)
+        if frame_type == "light":
+            from ..services.imaging import lunar
+
+            m["disk"] = lunar.measure_disk(frame)  # None = sem disco da Lua (céu profundo)
         stretch.save_previews(
             stretch.display_rgb(frame),
             storage.ensure_parent(storage.preview_rel(info["user_id"], info["session_id"], fid)),
@@ -170,8 +175,8 @@ def run_stack(job_id: str) -> str:
         return {str(r.id): r for r in rows}
 
     def body():
+        from ..services.imaging import quality, stretch
         from ..services.imaging import stack as st
-        from ..services.imaging import stretch
 
         rows = _db(frames)
         p = job.params
@@ -188,26 +193,42 @@ def run_stack(job_id: str) -> str:
                              rejection=p.get("rejection", True), debayer=p.get("debayer", "bilinear"), cosmetic=p.get("cosmetic", False),
                              drizzle=int(p.get("drizzle", 1)), pixfrac=float(p.get("pixfrac", 0.7)), extra_sets=extra, light_group=light_group)
         progress = jobs.ProgressReporter(jid)
-        out = st.stack(inp, storage.tmp_dir(jid), progress)
+        mode = p.get("mode", "deep_sky")
+        out, mode, fallback = _run_mode(mode, inp, p, storage.tmp_dir(jid), progress)
+        best = out.pop("best_frame", None)
+        if fallback is not None:
+            q = {"winner": "frame", "noise_gain": None, "detail_ratio": None, "snr_gain": None, "reasons": [fallback]}
+        elif mode == "lunar":
+            q = quality.compare(out["stack_stats"], out["frame_stats"], len(out["used"]), len(out["used"]) + len(out["dropped"]))
+            out["noise_gain"] = q["noise_gain"]
+        else:
+            q = quality.compare_deep(out["noise_gain"], len(out["used"]), len(lights))
+        out.update(mode=mode, quality=q, fallback=fallback is not None)
         progress("Gravando o resultado", 0.98)
         rel = storage.job_rel(job.user_id, job.session_id, jid)
         img = out.pop("image")
         integration = sum(((rows[i].exif or {}).get("exposure_s") or 0) for i in out["used"])
         st.save_fits(img, storage.ensure_parent(f"{rel}/stack.fits"),
                      {"NCOMBINE": len(out["used"]), "EXPTIME": float(integration), "SOFTWARE": "SmartCosmos"})
-        before = stretch.auto_stretch(img, linked=img.shape[2] == 1)
+        frame_files = {}
+        if best is not None:
+            st.save_fits(best, storage.ensure_parent(f"{rel}/frame.fits"), {"NCOMBINE": 1, "SOFTWARE": "SmartCosmos"})
+            shown = _display(best, mode)
+            stretch.save_previews(shown, storage.ensure_parent(f"{rel}/frame.jpg"), storage.ensure_parent(f"{rel}/frame_thumb.jpg"))
+            frame_files = {"frame_fits": f"{rel}/frame.fits", "frame": f"{rel}/frame.jpg"}
+        before = _display(img, mode)
         stretch.save_previews(before, storage.ensure_parent(f"{rel}/before.jpg"), storage.ensure_parent(f"{rel}/thumb.jpg"))
         h, w, c = img.shape
         result = {
             **out, "integration_s": integration, "width": w, "height": h, "channels": c,
-            "files": {"fits": f"{rel}/stack.fits", "before": f"{rel}/before.jpg", "thumb": f"{rel}/thumb.jpg"},
+            "files": {"fits": f"{rel}/stack.fits", "before": f"{rel}/before.jpg", "thumb": f"{rel}/thumb.jpg", **frame_files},
         }
         progress("Analisando a imagem para o tratamento", 0.99)
         try:
             hints = dict(p.get("hints") or {})
             if int(p.get("drizzle", 1)) > 1 and hints.get("scale_arcsec"):
                 hints["scale_arcsec"] = hints["scale_arcsec"] / int(p["drizzle"])
-            result["analysis"] = _analysis(img, hints, rel)
+            result["analysis"] = _analysis(img, hints, rel, mode)
         except Exception:  # a análise nunca derruba um empilhamento pronto
             log.exception("análise do empilhamento %s", job_id)
             result["analysis_error"] = "Não foi possível analisar a imagem; peça a análise de novo na aba Tratar."
@@ -216,9 +237,46 @@ def run_stack(job_id: str) -> str:
     return _guard(jid, body)
 
 
+def _display(img, mode: str):
+    """Imagem para a tela, sem tratamento: a Lua só recebe brilho e a curva do monitor; o céu profundo, o stretch."""
+    import numpy as np
+
+    from ..services.imaging import lunar, stretch
+
+    if mode != "lunar":
+        return stretch.auto_stretch(img, linked=img.shape[2] == 1)
+    return lunar.to_srgb(np.clip(img * (0.7 / max(float(np.percentile(img, 99.7)), 1e-6)), 0, 1))
+
+
+def _run_mode(mode: str, inp, p: dict, work, progress) -> tuple[dict, str, str | None]:
+    """Empilha pelo método escolhido. Se não der, usa a melhor foto: (resultado, método, motivo de não ter empilhado)."""
+    from ..services.imaging import lunar
+    from ..services.imaging import stack as st
+
+    lunar_target = mode == "lunar" or (mode == "single" and p.get("suggested_mode") == "lunar")
+    reason = "Você pediu só a melhor foto."
+    if mode != "single":
+        try:
+            if mode == "lunar":
+                return lunar.stack_lunar(inp.lights, inp.calibration(0), work, progress, sigma=inp.sigma_high, rejection=inp.rejection,
+                                         keep_pct=int(p.get("keep_pct", 60)), debayer=inp.debayer), "lunar", None
+            return st.stack(inp, work, progress), "deep_sky", None
+        except st.StackError as exc:
+            log.warning("empilhamento virou melhor foto: %s", exc)
+            reason = f"Não deu para empilhar ({str(exc).rstrip('.')})."
+    progress("Usando a melhor foto", 0.9)
+    base = {"dropped": [], "rejected_pct": 0.0, "masters": {}, "noise_gain": None, "drizzle": None, "nights": 1, "debayer": inp.debayer,
+            "cosmetic_fixed": None, "white_balance": None}
+    if lunar_target:
+        fid, img, info = lunar.best_single(inp.lights, inp.debayer)
+        return {**base, "image": img, "used": [fid], "reference_id": fid, "lunar": info}, "lunar", reason
+    fid, img = st.single_frame(inp)
+    return {**base, "image": img, "used": [fid], "reference_id": fid}, "deep_sky", reason
+
+
 # ------------------------------------------------------------------ análise do empilhamento (tratamento inteligente)
 
-def _analysis(img, hints: dict, rel: str) -> dict:
+def _analysis(img, hints: dict, rel: str, mode: str = "deep_sky") -> dict:
     """Medidas + plate solving (se houver centro e escala) + estrelas do catálogo Gaia para a calibração fotométrica."""
     import json
 
@@ -228,6 +286,8 @@ def _analysis(img, hints: dict, rel: str) -> dict:
     from ..services.imaging import astrometry
 
     scale = hints.get("scale_arcsec")
+    if mode == "lunar":
+        return {**an.analyze_lunar(img, scale), "hints": hints}
     out = an.analyze(img, scale)
     out["hints"] = hints
     h, w = img.shape[:2]
@@ -274,7 +334,7 @@ def run_analysis(job_id: str) -> str:
         img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
         progress("Medindo e resolvendo a posição no céu", 0.3)
         rel = storage.job_rel(job.user_id, job.session_id, jid)
-        result = {"analysis": _analysis(img, job.params.get("hints") or {}, rel)}
+        result = {"analysis": _analysis(img, job.params.get("hints") or {}, rel, source.result.get("mode") or "deep_sky")}
         _finish(jid, result, rel)
 
     return _guard(jid, body)
@@ -313,7 +373,13 @@ def run_process(job_id: str) -> str:
             raise st.StackError("O empilhamento de origem não está disponível.")
         progress = jobs.ProgressReporter(jid)
         progress("Abrindo o empilhamento", 0.02)
-        img = st.load_fits(storage.abs_path(source.result["files"]["fits"]))
+        sfiles = source.result["files"]
+        q = source.result.get("quality") or {}
+        want = job.params.get("source", "auto")
+        chosen = q.get("winner", "stack") if want == "auto" else want
+        if "frame_fits" not in sfiles:
+            chosen = "stack"
+        img = st.load_fits(storage.abs_path(sfiles["frame_fits" if chosen == "frame" else "fits"]))
         preview = job.kind == "process_preview"
         full_width = img.shape[1]
         if preview:
@@ -321,7 +387,8 @@ def run_process(job_id: str) -> str:
         context = _astrometry_context(job.params, img.shape[1])
         if context and context["factor"] != 1.0 and full_width != img.shape[1]:
             context["factor"] = img.shape[1] / full_width
-        final, report = pr.run(img, job.params["params"], progress, context)
+        final, report = _treat(img, job.params, source.result, chosen, progress, context, img.shape[1] / full_width)
+        report["source"] = chosen
         rel = storage.job_rel(job.user_id, job.session_id, jid)
         files = {}
         progress("Gravando", 0.96)
@@ -341,6 +408,48 @@ def run_process(job_id: str) -> str:
     return _guard(jid, body)
 
 
+def _treat(img, params: dict, stack_result: dict, chosen: str, progress, context: dict, scale: float):
+    """Trata e confere o resultado (quality.check_render). Se saiu com defeito, refaz com valores suaves; se ainda assim
+    ficar com defeito, o relatório avisa e a tela recomenda a foto sem tratamento."""
+    from ..services.imaging import lunar, quality
+    from ..services.imaging import process as pr
+
+    is_lunar = params.get("preset") == "lunar"
+    before = _display(img, "lunar" if is_lunar else "deep_sky")
+
+    def once(values: dict):
+        if not is_lunar:
+            out, rep = pr.run(img, values, progress, context)
+            return out, rep, quality.check_render(out, before)
+        st = stack_result.get("stack_stats" if chosen == "stack" else "frame_stats") or {}
+        out, rep = lunar.treat(img, pr.resolve_params("lunar", values), progress, noise=_noise_abs(img, st) * scale, scale=scale)
+        return out, rep, quality.check_render(out, before, lunar.find_disk(before.mean(axis=2)))
+
+    out, report, check = once(params["params"])
+    if check["issues"]:
+        progress("Refazendo com ajustes mais suaves", 0.5)
+        v = params["params"]
+        soft = {**v, "stretch": v["stretch"] * 0.7, "saturation": min(v["saturation"], 1.0), "deconvolution": v["deconvolution"] * 0.5,
+                "local_contrast": v["local_contrast"] * 0.5, "contrast": v["contrast"] * 0.5}
+        out2, report2, check2 = once(soft)
+        if len(check2["issues"]) < len(check["issues"]):
+            out, report, check = out2, report2, {**check2, "softened": True, "first_issues": check["issues"]}
+    report["quality"] = check
+    return out, report
+
+
+def _noise_abs(img, stats: dict) -> float:
+    """O ruído medido é relativo ao brilho da Lua; o tratamento precisa dele na escala da imagem."""
+    from ..services.imaging import lunar
+
+    lum = img.mean(axis=2)
+    d = lunar.find_disk(lum)
+    if d is None or not stats.get("noise"):
+        return 0.0
+    m = lunar.lit_mask(lum, d["cx"], d["cy"], d["r"])
+    return float(stats["noise"]) * float(lum[m].mean()) if m.any() else 0.0
+
+
 # ------------------------------------------------------------------ Copiloto IA (fila ai)
 
 COPILOT_SYSTEM = (
@@ -352,7 +461,7 @@ COPILOT_SYSTEM = (
 )
 
 
-@celery_app.task(name="src.workers.processing_tasks.run_copilot", time_limit=300, soft_time_limit=280)
+@celery_app.task(name="src.workers.processing_tasks.run_copilot", time_limit=900, soft_time_limit=870)
 def run_copilot(job_id: str) -> str:
     jid = uuid.UUID(job_id)
     ctx = _start(jid)
@@ -369,7 +478,15 @@ def run_copilot(job_id: str) -> str:
             from ..services.night_copilot import NIGHT_SYSTEM
 
             system = {"treatment_advice": TREATMENT_SYSTEM, "session_advice": NIGHT_SYSTEM}.get(task, COPILOT_SYSTEM)
-            res = await generate_for_task(db, user, task, system=system, prompt=job.params["prompt"])
+            for wait in (*AI_RETRY_WAITS_S, None):
+                try:
+                    res = await generate_for_task(db, user, task, system=system, prompt=job.params["prompt"])
+                    break
+                except AIUnavailable as exc:
+                    if wait is None or not getattr(exc, "busy", False):
+                        raise
+                    await db.commit()
+                    await asyncio.sleep(wait)
         except AIUnavailable as exc:
             await db.commit()  # o registro de uso com erro fica
             await jobs.fail(db, jid, str(exc))

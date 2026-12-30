@@ -425,6 +425,7 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
 
     return {
         "image": final,
+        "best_frame": np.ascontiguousarray(np.clip(ref_crop, 0.0, None), dtype=np.float32),
         "used": used,
         "dropped": dropped,
         "reference_id": ref_id,
@@ -437,6 +438,19 @@ def stack(inp: StackInputs, work: Path, progress: Progress) -> dict:
         "drizzle": drizzle_info,
         "nights": len(groups),
     }
+
+
+def single_frame(inp: StackInputs) -> tuple[str, np.ndarray]:
+    """O melhor light sozinho, calibrado: usado quando não dá para empilhar."""
+    fid, path = inp.lights[0]
+    f = read_frame(path)
+    if inp.cosmetic:
+        f, _ = cosmetic(f)
+    rgb = to_rgb(f, inp.debayer)
+    wb = f.meta.get("wb")
+    if wb and f.kind == "cfa":
+        rgb = rgb * np.asarray(wb, dtype=np.float32)
+    return fid, np.ascontiguousarray(np.clip(rgb, 0.0, None), dtype=np.float32)
 
 
 def drizzle_integrate(raw_cube, ref_frame: Frame, matrices: list[np.ndarray], offsets: list[np.ndarray], rej_mask,

@@ -11,6 +11,7 @@ const blocks: HelpBlock[] = [
       { title: "Plate solving e cor fotométrica", text: "Com o alvo da sessão (ou o centro e a escala que você digitar em \"Definir alvo\"), o SmartCosmos identifica as estrelas no catálogo Gaia e calibra a cor pela cor real delas. Sem internet ou sem solução, usa a média das estrelas." },
     ],
   },
+  { type: "callout", kind: "tip", title: "Fotos da Lua", text: "O preset **Lua** é próprio: cor neutra, nitidez controlada e proteção contra estouro, sem os passos de nebulosa. Em **Imagem de partida** você escolhe entre o empilhamento e a melhor foto. Depois de tratar, o sistema confere se apareceu estouro, borda colorida ou céu cinza, e refaz mais suave se precisar." },
   {
     type: "table",
     caption: "Os ajustes, na ordem em que são aplicados",

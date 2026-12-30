@@ -26,6 +26,7 @@ PROVIDER_LABELS = {"gemini": "Google Gemini", "anthropic": "Anthropic Claude"}
 
 class AIUnavailable(RuntimeError):
     """Nenhum provedor pode atender agora (desligado, sem chave, sem rota ou teto atingido). Mensagem segura para a tela."""
+    busy = False   # True: só sobrecarga passageira; vale tentar de novo
 
 
 def build_provider(name: str, api_key: str) -> LLMProvider:
@@ -110,7 +111,7 @@ async def generate_for_task(
     if route.fallback_provider and route.fallback_model:
         attempts.append((route.fallback_provider, route.fallback_model))
 
-    last_error = "Nenhum provedor disponível."
+    last_error, busy = "Nenhum provedor disponível.", False
     for provider, model in attempts:
         try:
             client = await _client_for(db, provider)
@@ -125,12 +126,14 @@ async def generate_for_task(
             )
         except AIProviderError as exc:
             await _log(db, user.id, task, provider, model, 0, 0, 0.0, started, "error")
-            last_error = str(exc)
+            last_error, busy = str(exc), busy or exc.kind == "busy"
             continue
         cost = await estimate_cost(db, model, result.tokens_in, result.tokens_out)
         await _log(db, user.id, task, provider, model, result.tokens_in, result.tokens_out, cost, started, "ok")
         return result
-    raise AIUnavailable(last_error)
+    error = AIUnavailable(last_error)
+    error.busy = busy
+    raise error
 
 
 async def _log(db, user_id: uuid.UUID, task, provider, model, t_in, t_out, cost, started, status) -> None:

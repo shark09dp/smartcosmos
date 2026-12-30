@@ -2,15 +2,25 @@
 
 /** Card de um provedor: chave só de escrita, teste de conexão, liga/desliga, plano pago (Gemini) e teto mensal. */
 import { useState } from "react";
-import { KeyRound, PlugZap, Trash2 } from "lucide-react";
+import { KeyRound, PlugZap, Trash2, Wand2 } from "lucide-react";
 import { Banner, Button, Card, Field, Input, StatusBadge, useConfirm, useToast } from "@/src/components/ui";
+import type { Tone } from "@/src/components/ui";
 import { ApiError, api, json } from "@/src/services/http";
 import type { AIProviderInfo } from "@/src/services/types";
 import { formatDateTime } from "@/src/utils/format";
 
+export const MODEL_STATUS: Record<NonNullable<AIProviderInfo["available_models"][number]["status"]>, { label: string; tone: Tone }> = {
+  ok: { label: "funciona", tone: "success" },
+  busy: { label: "sobrecarregado", tone: "warning" },
+  no_quota: { label: "sem cota nesta chave", tone: "danger" },
+  blocked: { label: "indisponível para a conta", tone: "danger" },
+  error: { label: "erro", tone: "danger" },
+};
+
 export function ProviderCard({ p, licenseMode, onChanged }: { p: AIProviderInfo; licenseMode: string; onChanged: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
+  const tested = p.available_models.filter((m) => m.status);
   const [key, setKey] = useState("");
   const [budget, setBudget] = useState(p.monthly_budget_usd === null ? "" : String(p.monthly_budget_usd));
   const [busy, setBusy] = useState<string | null>(null);
@@ -44,6 +54,28 @@ export function ProviderCard({ p, licenseMode, onChanged }: { p: AIProviderInfo;
     }
   };
 
+  const call = async (path: "probe" | "recommended", ok: string) => {
+    setBusy(path);
+    try {
+      await api(`/admin/ai/providers/${p.provider}/${path}`, { method: "POST" });
+      toast.success(ok);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Não foi possível falar com o provedor.");
+    } finally {
+      setBusy(null);
+      onChanged();
+    }
+  };
+
+  const recommended = async () => {
+    const ok = await confirm({
+      title: "Aplicar a configuração recomendada?",
+      text: `Testa os modelos do ${p.label} com uma chamada mínima em cada um, liga o provedor e substitui o roteamento de todas as tarefas e planos.`,
+      confirmLabel: "Aplicar",
+    });
+    if (ok) call("recommended", "Provedor ligado e tarefas configuradas.");
+  };
+
   const removeKey = async () => {
     if (!(await confirm({ title: "Remover chave", text: `A chave do ${p.label} será apagada e o provedor desligado.`, confirmLabel: "Remover", danger: true }))) return;
     update({ remove_key: true }, "Chave removida.", "remove");
@@ -54,6 +86,7 @@ export function ProviderCard({ p, licenseMode, onChanged }: { p: AIProviderInfo;
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold text-ink">{p.label}</h2>
         <div className="flex gap-1">
+          {p.tier === "free" && <StatusBadge tone="info">plano gratuito</StatusBadge>}
           {p.has_key ? <StatusBadge tone="accent">chave …{p.key_last4}</StatusBadge> : <StatusBadge>sem chave</StatusBadge>}
           <StatusBadge tone={p.blocker ? "warning" : "success"}>{p.blocker ? "inativo" : "em uso"}</StatusBadge>
         </div>
@@ -83,6 +116,12 @@ export function ProviderCard({ p, licenseMode, onChanged }: { p: AIProviderInfo;
       </form>
 
       <div className="flex flex-wrap gap-2">
+        <Button size="sm" icon={Wand2} onClick={recommended} loading={busy === "recommended"} disabled={!p.has_key || busy !== null}>
+          Configuração recomendada
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => call("probe", "Modelos testados.")} loading={busy === "probe"} disabled={!p.has_key || busy !== null}>
+          Testar modelos
+        </Button>
         <Button size="sm" variant="secondary" icon={PlugZap} onClick={test} loading={busy === "test"} disabled={!p.has_key}>
           Testar conexão
         </Button>
@@ -100,6 +139,20 @@ export function ProviderCard({ p, licenseMode, onChanged }: { p: AIProviderInfo;
         <p className={p.last_test_ok ? "text-xs text-success" : "text-xs text-danger"}>
           Último teste ({formatDateTime(p.last_test_at)}): {p.last_test_message}
         </p>
+      )}
+
+      {tested.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-sm font-medium text-ink">Modelos testados com esta chave</p>
+          <ul className="space-y-1">
+            {tested.map((m) => (
+              <li key={m.id} className="flex items-center justify-between gap-2 text-sm text-ink-muted">
+                <span>{m.id}</span>
+                <StatusBadge tone={MODEL_STATUS[m.status!].tone}>{MODEL_STATUS[m.status!].label}</StatusBadge>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {p.provider === "gemini" && (
